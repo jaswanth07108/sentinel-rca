@@ -1,0 +1,27 @@
+{
+  "policy_version": "1.0.0",
+  "strict_read_only": true,
+  "approved_tools": [
+    "read_metrics",
+    "query_logs",
+    "query_warehouse_sql",
+    "get_lineage",
+    "get_recent_deploys",
+    "inspect_schema"
+  ],
+  "sql_enforcement": {
+    "parser": "sqlglot",
+    "dialect": "sqlite",
+    "max_statements": 1,
+    "allowed_root_ast_nodes": ["Select", "Union"],
+    "blocked_keywords": [
+      "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE",
+      "REPLACE", "TRUNCATE", "ATTACH", "DETACH", "VACUUM", "REINDEX", "PRAGMA"
+    ],
+    "driver_flags": ["uri_mode=ro", "PRAGMA query_only=ON"]
+  },
+  "remediation_policy": {
+    "autonomous_execution": false,
+    "requires_human_approval": true
+  }
+}

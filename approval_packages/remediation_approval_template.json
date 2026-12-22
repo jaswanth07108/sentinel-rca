@@ -1,0 +1,13 @@
+{
+  "approval_package_version": "1.0.0",
+  "proposal_id": "PROP-EXAMPLE",
+  "requires_human_approval": true,
+  "approved_by": null,
+  "approval_status": "PENDING_HUMAN_REVIEW",
+  "target_system": "checkout-api / etl-worker",
+  "recommended_action": "Roll back checkout-api to v2.4.0 or deploy dual-field parser fallback.",
+  "verification_checks_before_apply": [
+    "Confirm rollback target artifact exists in registry",
+    "Verify zero active checkout transactions dropped during rolling restart"
+  ]
+}

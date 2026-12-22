@@ -1,0 +1,406 @@
+{
+  "incident_id": "INC-0D0B87D3",
+  "scenario_name": "partition_skew",
+  "engine_mode": "deterministic",
+  "detected_signals": [
+    {
+      "signal_id": "SIG-003",
+      "metric_name": "ingestion_lag_sec",
+      "service": "etl-worker",
+      "observed_value": 418.11,
+      "baseline_mean": 8.49,
+      "baseline_std": 1.41,
+      "z_score": 289.93,
+      "pct_change": 4823.72,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "etl-worker.ingestion_lag_sec spiked to 418.11 (baseline 8.49 +/- 1.41, z=289.9, +4823.7%)"
+    },
+    {
+      "signal_id": "SIG-002",
+      "metric_name": "p99_latency_ms",
+      "service": "checkout-api",
+      "observed_value": 899.51,
+      "baseline_mean": 116.66,
+      "baseline_std": 8.11,
+      "z_score": 96.54,
+      "pct_change": 671.08,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "checkout-api.p99_latency_ms spiked to 899.51 (baseline 116.66 +/- 8.11, z=96.5, +671.1%)"
+    },
+    {
+      "signal_id": "SIG-001",
+      "metric_name": "error_rate_pct",
+      "service": "checkout-api",
+      "observed_value": 3.83,
+      "baseline_mean": 0.21,
+      "baseline_std": 0.05,
+      "z_score": 72.42,
+      "pct_change": 1761.65,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "checkout-api.error_rate_pct spiked to 3.83 (baseline 0.21 +/- 0.05, z=72.4, +1761.7%)"
+    }
+  ],
+  "what_went_wrong": "Severe Kafka partition hot-key skew on partition 3 caused etl-worker consumer rebalance loops and 412s ingestion lag.",
+  "where": "kafka-events (topic orders.v2, partition 3) -> etl-worker (pod-3)",
+  "why": "Flash sale campaign for merchant M-9999 (rel-2026.12.22-12) routed 89% of topic traffic to partition 3 using merchant_id as the partition key, exceeding max.poll.interval.ms (300s) on pod-3.",
+  "root_cause_category": "PARTITION_HOT_KEY_SKEW",
+  "confidence": {
+    "temporal_correlation": 0.94,
+    "cross_signal_corroboration": 0.95,
+    "hypothesis_elimination": 0.91,
+    "evidence_specificity": 0.95,
+    "overall_confidence": 0.94,
+    "rationale": "Kafka logs confirm 89% ingress on partition 3 for key M-9999; warehouse SQL confirms M-9999 concentration on partition_id=3; partitions 0-2 remain <5s lag."
+  },
+  "supporting_evidence": [
+    {
+      "evidence_id": "EV-001",
+      "source": "metrics",
+      "query_or_tool": "read_metrics(last_n=0)",
+      "summary": "etl-worker.ingestion_lag_sec spiked to 418.11 (baseline 8.49 +/- 1.41, z=289.9, +4823.7%)",
+      "raw_snippet": [
+        {
+          "signal_id": "SIG-003",
+          "metric_name": "ingestion_lag_sec",
+          "service": "etl-worker",
+          "observed_value": 418.11,
+          "baseline_mean": 8.49,
+          "baseline_std": 1.41,
+          "z_score": 289.93,
+          "pct_change": 4823.72,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "etl-worker.ingestion_lag_sec spiked to 418.11 (baseline 8.49 +/- 1.41, z=289.9, +4823.7%)"
+        },
+        {
+          "signal_id": "SIG-002",
+          "metric_name": "p99_latency_ms",
+          "service": "checkout-api",
+          "observed_value": 899.51,
+          "baseline_mean": 116.66,
+          "baseline_std": 8.11,
+          "z_score": 96.54,
+          "pct_change": 671.08,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "checkout-api.p99_latency_ms spiked to 899.51 (baseline 116.66 +/- 8.11, z=96.5, +671.1%)"
+        },
+        {
+          "signal_id": "SIG-001",
+          "metric_name": "error_rate_pct",
+          "service": "checkout-api",
+          "observed_value": 3.83,
+          "baseline_mean": 0.21,
+          "baseline_std": 0.05,
+          "z_score": 72.42,
+          "pct_change": 1761.65,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "checkout-api.error_rate_pct spiked to 3.83 (baseline 0.21 +/- 0.05, z=72.4, +1761.7%)"
+        }
+      ],
+      "relevance_score": 0.95,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    },
+    {
+      "evidence_id": "EV-002",
+      "source": "logs",
+      "query_or_tool": "query_logs()",
+      "summary": "Collected 3 diagnostic log lines.",
+      "raw_snippet": [
+        {
+          "timestamp": "2026-12-22T10:44:00+00:00",
+          "service": "kafka-events",
+          "level": "WARN",
+          "message": "Partition 3 ingress rate 14,200 msg/s (89% of topic orders.v2); key=M-9999"
+        },
+        {
+          "timestamp": "2026-12-22T10:46:00+00:00",
+          "service": "etl-worker",
+          "level": "ERROR",
+          "message": "Consumer pod-3 poll interval exceeded max.poll.interval.ms (300s); triggering consumer group rebalance"
+        },
+        {
+          "timestamp": "2026-12-22T10:48:00+00:00",
+          "service": "etl-worker",
+          "level": "WARN",
+          "message": "Partition 3 lag reached 412s while partitions 0,1,2 remain at <5s"
+        }
+      ],
+      "relevance_score": 0.92,
+      "timestamp": "2026-12-22T10:48:00+00:00"
+    },
+    {
+      "evidence_id": "EV-003",
+      "source": "deploy_history",
+      "query_or_tool": "get_recent_deploys()",
+      "summary": "rel-2026.12.22-12 (checkout-api v2.4.0): Enable flash sale campaign for merchant M-9999",
+      "raw_snippet": [
+        {
+          "deploy_id": "rel-2026.12.22-04",
+          "timestamp": "2026-12-22T10:10:00+00:00",
+          "service": "warehouse-loader",
+          "version": "v3.1.0",
+          "author": "ci-bot",
+          "summary": "Bump batch flush interval from 10s to 15s",
+          "diff": {
+            "BATCH_FLUSH_SEC": {
+              "old": 10,
+              "new": 15
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-07",
+          "timestamp": "2026-12-22T10:25:00+00:00",
+          "service": "etl-worker",
+          "version": "v1.12.4",
+          "author": "ananya.k",
+          "summary": "Add prometheus histogram for partition lag",
+          "diff": {
+            "METRICS_HISTOGRAM": {
+              "old": false,
+              "new": true
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-12",
+          "timestamp": "2026-12-22T10:40:00+00:00",
+          "service": "checkout-api",
+          "version": "v2.4.0",
+          "author": "promo-engine",
+          "summary": "Enable flash sale campaign for merchant M-9999",
+          "diff": {
+            "FLASH_SALE_MERCHANT": {
+              "old": null,
+              "new": "M-9999"
+            }
+          }
+        }
+      ],
+      "relevance_score": 0.94,
+      "timestamp": "2026-12-22T10:40:00+00:00"
+    },
+    {
+      "evidence_id": "EV-004",
+      "source": "warehouse_sql",
+      "query_or_tool": "query_warehouse_sql(SELECT partition_id, merchant_id, COUNT(*) AS order_count FROM orders GROUP BY partition_id, merchant_id ORDER BY order_count DESC LIMIT 5)",
+      "summary": "Read-only SQL verification returned 5 row(s).",
+      "raw_snippet": {
+        "schema_contract": [
+          {
+            "table_name": "orders",
+            "column_name": "order_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "merchant_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "amount_usd",
+            "data_type": "REAL",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "payment_status",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          }
+        ],
+        "query_result": [
+          {
+            "partition_id": 3,
+            "merchant_id": "M-9999",
+            "order_count": 54
+          },
+          {
+            "partition_id": 0,
+            "merchant_id": "M-1000",
+            "order_count": 13
+          },
+          {
+            "partition_id": 0,
+            "merchant_id": "M-1004",
+            "order_count": 13
+          },
+          {
+            "partition_id": 2,
+            "merchant_id": "M-1002",
+            "order_count": 13
+          },
+          {
+            "partition_id": 2,
+            "merchant_id": "M-1006",
+            "order_count": 13
+          }
+        ]
+      },
+      "relevance_score": 0.96,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    }
+  ],
+  "reasoning_trace": [
+    {
+      "step_number": 1,
+      "phase": "observe_and_detect",
+      "thought": "Scan all live platform metric streams against rolling baseline to detect statistically significant anomalies.",
+      "action": "read_metrics",
+      "action_input": {
+        "last_n": 0
+      },
+      "observation_summary": "Detected 3 abnormal signal(s). Primary: etl-worker.ingestion_lag_sec spiked to 418.11 (baseline 8.49 +/- 1.41, z=289.9, +4823.7%)",
+      "hypothesis_update": "Focus investigation on etl-worker (ingestion_lag_sec) and its upstream dependencies.",
+      "duration_ms": 0.71
+    },
+    {
+      "step_number": 2,
+      "phase": "hypothesize",
+      "thought": "Map data lineage upstream of 'etl-worker' to bound candidate root-cause services.",
+      "action": "get_lineage",
+      "action_input": {},
+      "observation_summary": "Upstream lineage chain: checkout-api -> currency-normalizer -> kafka-events -> etl-worker",
+      "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
+      "duration_ms": 0.05
+    },
+    {
+      "step_number": 3,
+      "phase": "investigate",
+      "thought": "Inspect WARN/ERROR and version-change logs across the pipeline around anomaly onset.",
+      "action": "query_logs",
+      "action_input": {
+        "service": null,
+        "level": null
+      },
+      "observation_summary": "Found 3 relevant log event(s) across ['kafka-events', 'etl-worker', 'etl-worker'].",
+      "hypothesis_update": "Correlate log signatures with recent deployments and warehouse data.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 4,
+      "phase": "investigate",
+      "thought": "Check recent deployments and configuration diffs immediately preceding the anomaly onset.",
+      "action": "get_recent_deploys",
+      "action_input": {},
+      "observation_summary": "Latest deploy rel-2026.12.22-12 on checkout-api (v2.4.0) at 2026-12-22T10:40:00+00:00: Enable flash sale campaign for merchant M-9999",
+      "hypothesis_update": "Evaluate whether rel-2026.12.22-12 caused the observed ingestion_lag_sec anomaly.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 5,
+      "phase": "verify",
+      "thought": "Run strictly read-only AST-verified SELECT query on the analytical warehouse to confirm impact and rule out competing hypotheses.",
+      "action": "query_warehouse_sql",
+      "action_input": {
+        "sql": "SELECT partition_id, merchant_id, COUNT(*) AS order_count FROM orders GROUP BY partition_id, merchant_id ORDER BY order_count DESC LIMIT 5"
+      },
+      "observation_summary": "Warehouse query returned 5 summary row(s): [{'partition_id': 3, 'merchant_id': 'M-9999', 'order_count': 54}, {'partition_id': 0, 'merchant_id': 'M-1000', 'order_count': 13}, {'partition_id': 0, 'merchant_id': 'M-1004', 'order_count': 13}]",
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
+      "duration_ms": 61.84
+    },
+    {
+      "step_number": 6,
+      "phase": "diagnose",
+      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "action": null,
+      "action_input": null,
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.94.",
+      "hypothesis_update": "Severe Kafka partition hot-key skew on partition 3 caused etl-worker consumer rebalance loops and 412s ingestion lag.",
+      "duration_ms": 0.07
+    }
+  ],
+  "remediation_proposal": {
+    "proposal_id": "PROP-6F8902",
+    "requires_human_approval": true,
+    "target_system": "checkout-api / kafka-events",
+    "recommended_action": "Switch Kafka partition key from merchant_id to composite (merchant_id + order_id_hash) or salt hot merchant keys.",
+    "rollback_or_fix_steps": [
+      "Approve producer partitioning update to distribute M-9999 across all partitions.",
+      "Temporarily increase max.poll.interval.ms or reduce max.poll.records on etl-worker."
+    ],
+    "estimated_risk": "MEDIUM (requires producer config rollout)"
+  },
+  "read_only_audit_summary": {
+    "strict_read_only": true,
+    "total_tool_calls": 6,
+    "allowed_read_calls": 6,
+    "blocked_mutation_attempts": 0,
+    "audit_entries": [
+      {
+        "timestamp": "2026-12-22T06:10:46.361568+00:00",
+        "tool_name": "read_metrics",
+        "parameters": {
+          "service": null,
+          "metric": null,
+          "last_n": 0
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:46.362303+00:00",
+        "tool_name": "get_lineage",
+        "parameters": {},
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:46.362351+00:00",
+        "tool_name": "query_logs",
+        "parameters": {
+          "service": null,
+          "level": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:46.362381+00:00",
+        "tool_name": "get_recent_deploys",
+        "parameters": {
+          "service": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:46.362408+00:00",
+        "tool_name": "inspect_schema",
+        "parameters": {
+          "table_name": "orders"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:46.422775+00:00",
+        "tool_name": "query_warehouse_sql",
+        "parameters": {
+          "sql": "SELECT partition_id, merchant_id, COUNT(*) AS order_count FROM orders GROUP BY partition_id, merchant_id ORDER BY order_count DESC LIMIT 5"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "AST-verified single SELECT query."
+      }
+    ]
+  },
+  "generated_at": "2026-12-22T06:10:46.424491+00:00"
+}

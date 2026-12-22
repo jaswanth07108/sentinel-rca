@@ -1,0 +1,330 @@
+{
+  "incident_id": "INC-41E9BD65",
+  "scenario_name": "silent_truncation",
+  "engine_mode": "deterministic",
+  "detected_signals": [
+    {
+      "signal_id": "SIG-001",
+      "metric_name": "revenue_per_min_usd",
+      "service": "orders_mart",
+      "observed_value": 13460.08,
+      "baseline_mean": 41814.55,
+      "baseline_std": 914.9,
+      "z_score": -30.99,
+      "pct_change": -67.81,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "orders_mart.revenue_per_min_usd dropped to 13460.08 (baseline 41814.55 +/- 914.90, z=-31.0, -67.8%)"
+    }
+  ],
+  "what_went_wrong": "Silent data quality regression: recorded revenue_per_min_usd dropped 68% ($42k -> $13.4k) with zero HTTP or pipeline exceptions.",
+  "where": "currency-normalizer (v1.8.0, deploy rel-2026.12.22-14) -> orders_mart.amount_usd",
+  "why": "Deploy rel-2026.12.22-14 replaced round(amount_usd, 2) with integer truncation int(amount_cents / 100) and introduced a 0.32x scaling/truncation defect, silently corrupting amount_usd without raising runtime errors.",
+  "root_cause_category": "SILENT_DATA_CORRUPTION",
+  "confidence": {
+    "temporal_correlation": 0.95,
+    "cross_signal_corroboration": 0.93,
+    "hypothesis_elimination": 0.9,
+    "evidence_specificity": 0.94,
+    "overall_confidence": 0.93,
+    "rationale": "Revenue metric dropped 68% right after currency-normalizer v1.8.0 deploy; warehouse SQL shows post_deploy avg_amount_usd dropped from ~$55 to ~$17 while row count stayed normal."
+  },
+  "supporting_evidence": [
+    {
+      "evidence_id": "EV-001",
+      "source": "metrics",
+      "query_or_tool": "read_metrics(last_n=0)",
+      "summary": "orders_mart.revenue_per_min_usd dropped to 13460.08 (baseline 41814.55 +/- 914.90, z=-31.0, -67.8%)",
+      "raw_snippet": [
+        {
+          "signal_id": "SIG-001",
+          "metric_name": "revenue_per_min_usd",
+          "service": "orders_mart",
+          "observed_value": 13460.08,
+          "baseline_mean": 41814.55,
+          "baseline_std": 914.9,
+          "z_score": -30.99,
+          "pct_change": -67.81,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "orders_mart.revenue_per_min_usd dropped to 13460.08 (baseline 41814.55 +/- 914.90, z=-31.0, -67.8%)"
+        }
+      ],
+      "relevance_score": 0.95,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    },
+    {
+      "evidence_id": "EV-002",
+      "source": "logs",
+      "query_or_tool": "query_logs()",
+      "summary": "Collected 1 diagnostic log lines.",
+      "raw_snippet": [
+        {
+          "timestamp": "2026-12-22T10:43:00+00:00",
+          "service": "currency-normalizer",
+          "level": "INFO",
+          "message": "Deployed v1.8.0 (fast-path integer cents conversion)"
+        }
+      ],
+      "relevance_score": 0.92,
+      "timestamp": "2026-12-22T10:43:00+00:00"
+    },
+    {
+      "evidence_id": "EV-003",
+      "source": "deploy_history",
+      "query_or_tool": "get_recent_deploys()",
+      "summary": "rel-2026.12.22-14 (currency-normalizer v1.8.0): Optimize USD conversion with integer cents fast-path",
+      "raw_snippet": [
+        {
+          "deploy_id": "rel-2026.12.22-04",
+          "timestamp": "2026-12-22T10:10:00+00:00",
+          "service": "warehouse-loader",
+          "version": "v3.1.0",
+          "author": "ci-bot",
+          "summary": "Bump batch flush interval from 10s to 15s",
+          "diff": {
+            "BATCH_FLUSH_SEC": {
+              "old": 10,
+              "new": 15
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-07",
+          "timestamp": "2026-12-22T10:25:00+00:00",
+          "service": "etl-worker",
+          "version": "v1.12.4",
+          "author": "ananya.k",
+          "summary": "Add prometheus histogram for partition lag",
+          "diff": {
+            "METRICS_HISTOGRAM": {
+              "old": false,
+              "new": true
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-14",
+          "timestamp": "2026-12-22T10:43:00+00:00",
+          "service": "currency-normalizer",
+          "version": "v1.8.0",
+          "author": "alex.t",
+          "summary": "Optimize USD conversion with integer cents fast-path",
+          "diff": {
+            "conversion_fn": {
+              "old": "round(amount_usd, 2)",
+              "new": "int(amount_cents / 100)"
+            }
+          }
+        }
+      ],
+      "relevance_score": 0.94,
+      "timestamp": "2026-12-22T10:43:00+00:00"
+    },
+    {
+      "evidence_id": "EV-004",
+      "source": "warehouse_sql",
+      "query_or_tool": "query_warehouse_sql(SELECT CASE WHEN rowid > 140 THEN 'post_deploy' ELSE 'baseline' END AS time_window, COUNT(*) AS rows, ROUND(AVG(amount_usd), 2) AS avg_amount_usd, ROUND(SUM(amount_usd), 2) AS total_amount_usd FROM orders GROUP BY time_window)",
+      "summary": "Read-only SQL verification returned 2 row(s).",
+      "raw_snippet": {
+        "schema_contract": [
+          {
+            "table_name": "orders",
+            "column_name": "order_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "merchant_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "amount_usd",
+            "data_type": "REAL",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "payment_status",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          }
+        ],
+        "query_result": [
+          {
+            "time_window": "baseline",
+            "rows": 140,
+            "avg_amount_usd": 54.03,
+            "total_amount_usd": 7564.78
+          },
+          {
+            "time_window": "post_deploy",
+            "rows": 60,
+            "avg_amount_usd": 18.18,
+            "total_amount_usd": 1091.0
+          }
+        ]
+      },
+      "relevance_score": 0.96,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    }
+  ],
+  "reasoning_trace": [
+    {
+      "step_number": 1,
+      "phase": "observe_and_detect",
+      "thought": "Scan all live platform metric streams against rolling baseline to detect statistically significant anomalies.",
+      "action": "read_metrics",
+      "action_input": {
+        "last_n": 0
+      },
+      "observation_summary": "Detected 1 abnormal signal(s). Primary: orders_mart.revenue_per_min_usd dropped to 13460.08 (baseline 41814.55 +/- 914.90, z=-31.0, -67.8%)",
+      "hypothesis_update": "Focus investigation on orders_mart (revenue_per_min_usd) and its upstream dependencies.",
+      "duration_ms": 0.86
+    },
+    {
+      "step_number": 2,
+      "phase": "hypothesize",
+      "thought": "Map data lineage upstream of 'orders_mart' to bound candidate root-cause services.",
+      "action": "get_lineage",
+      "action_input": {},
+      "observation_summary": "Upstream lineage chain: checkout-api -> currency-normalizer -> kafka-events -> etl-worker -> warehouse-loader -> orders_mart",
+      "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
+      "duration_ms": 0.06
+    },
+    {
+      "step_number": 3,
+      "phase": "investigate",
+      "thought": "Inspect WARN/ERROR and version-change logs across the pipeline around anomaly onset.",
+      "action": "query_logs",
+      "action_input": {
+        "service": null,
+        "level": null
+      },
+      "observation_summary": "Found 1 relevant log event(s) across ['currency-normalizer'].",
+      "hypothesis_update": "Correlate log signatures with recent deployments and warehouse data.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 4,
+      "phase": "investigate",
+      "thought": "Check recent deployments and configuration diffs immediately preceding the anomaly onset.",
+      "action": "get_recent_deploys",
+      "action_input": {},
+      "observation_summary": "Latest deploy rel-2026.12.22-14 on currency-normalizer (v1.8.0) at 2026-12-22T10:43:00+00:00: Optimize USD conversion with integer cents fast-path",
+      "hypothesis_update": "Evaluate whether rel-2026.12.22-14 caused the observed revenue_per_min_usd anomaly.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 5,
+      "phase": "verify",
+      "thought": "Run strictly read-only AST-verified SELECT query on the analytical warehouse to confirm impact and rule out competing hypotheses.",
+      "action": "query_warehouse_sql",
+      "action_input": {
+        "sql": "SELECT CASE WHEN rowid > 140 THEN 'post_deploy' ELSE 'baseline' END AS time_window, COUNT(*) AS rows, ROUND(AVG(amount_usd), 2) AS avg_amount_usd, ROUND(SUM(amount_usd), 2) AS total_amount_usd FROM orders GROUP BY time_window"
+      },
+      "observation_summary": "Warehouse query returned 2 summary row(s): [{'time_window': 'baseline', 'rows': 140, 'avg_amount_usd': 54.03, 'total_amount_usd': 7564.78}, {'time_window': 'post_deploy', 'rows': 60, 'avg_amount_usd': 18.18, 'total_amount_usd': 1091.0}]",
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
+      "duration_ms": 70.74
+    },
+    {
+      "step_number": 6,
+      "phase": "diagnose",
+      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "action": null,
+      "action_input": null,
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.93.",
+      "hypothesis_update": "Silent data quality regression: recorded revenue_per_min_usd dropped 68% ($42k -> $13.4k) with zero HTTP or pipeline exceptions.",
+      "duration_ms": 0.05
+    }
+  ],
+  "remediation_proposal": {
+    "proposal_id": "PROP-A53351",
+    "requires_human_approval": true,
+    "target_system": "currency-normalizer",
+    "recommended_action": "Roll back currency-normalizer to v1.7.x and recompute affected orders_mart partitions.",
+    "rollback_or_fix_steps": [
+      "Approve rollback of rel-2026.12.22-14 on currency-normalizer.",
+      "Replay OrderEvents from checkout-api / Kafka for the affected window.",
+      "Add automated revenue-distribution anomaly assertion in warehouse-loader."
+    ],
+    "estimated_risk": "LOW (safe rollback + idempotent replay)"
+  },
+  "read_only_audit_summary": {
+    "strict_read_only": true,
+    "total_tool_calls": 6,
+    "allowed_read_calls": 6,
+    "blocked_mutation_attempts": 0,
+    "audit_entries": [
+      {
+        "timestamp": "2026-12-22T06:10:47.157412+00:00",
+        "tool_name": "read_metrics",
+        "parameters": {
+          "service": null,
+          "metric": null,
+          "last_n": 0
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:47.158317+00:00",
+        "tool_name": "get_lineage",
+        "parameters": {},
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:47.158382+00:00",
+        "tool_name": "query_logs",
+        "parameters": {
+          "service": null,
+          "level": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:47.158418+00:00",
+        "tool_name": "get_recent_deploys",
+        "parameters": {
+          "service": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:47.158446+00:00",
+        "tool_name": "inspect_schema",
+        "parameters": {
+          "table_name": "orders"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:47.227484+00:00",
+        "tool_name": "query_warehouse_sql",
+        "parameters": {
+          "sql": "SELECT CASE WHEN rowid > 140 THEN 'post_deploy' ELSE 'baseline' END AS time_window, COUNT(*) AS rows, ROUND(AVG(amount_usd), 2) AS avg_amount_usd, ROUND(SUM(amount_usd), 2) AS total_amount_usd FROM orders GROUP BY time_window"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "AST-verified single SELECT query."
+      }
+    ]
+  },
+  "generated_at": "2026-12-22T06:10:47.229351+00:00"
+}

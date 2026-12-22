@@ -1,0 +1,410 @@
+{
+  "incident_id": "INC-5972F34B",
+  "scenario_name": "pool_exhaustion",
+  "engine_mode": "deterministic",
+  "detected_signals": [
+    {
+      "signal_id": "SIG-002",
+      "metric_name": "p99_latency_ms",
+      "service": "checkout-api",
+      "observed_value": 4884.84,
+      "baseline_mean": 116.66,
+      "baseline_std": 8.11,
+      "z_score": 587.98,
+      "pct_change": 4087.39,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "checkout-api.p99_latency_ms spiked to 4884.84 (baseline 116.66 +/- 8.11, z=588.0, +4087.4%)"
+    },
+    {
+      "signal_id": "SIG-001",
+      "metric_name": "error_rate_pct",
+      "service": "checkout-api",
+      "observed_value": 18.54,
+      "baseline_mean": 0.21,
+      "baseline_std": 0.05,
+      "z_score": 365.8,
+      "pct_change": 8898.06,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "checkout-api.error_rate_pct spiked to 18.54 (baseline 0.21 +/- 0.05, z=365.8, +8898.1%)"
+    },
+    {
+      "signal_id": "SIG-003",
+      "metric_name": "rows_per_min",
+      "service": "orders_mart",
+      "observed_value": 516.84,
+      "baseline_mean": 852.08,
+      "baseline_std": 19.17,
+      "z_score": -17.49,
+      "pct_change": -39.34,
+      "severity": "critical",
+      "timestamp": "2026-12-22T10:59:00+00:00",
+      "description": "orders_mart.rows_per_min dropped to 516.84 (baseline 852.08 +/- 19.17, z=-17.5, -39.3%)"
+    }
+  ],
+  "what_went_wrong": "Database connection pool exhaustion caused checkout-api p99 latency to spike +4,100% (4,850ms) and HTTP 503 error rate to jump to 18.4%, reducing downstream warehouse throughput by 38%.",
+  "where": "checkout-api (v2.4.0, config deploy rel-2026.12.22-09)",
+  "why": "Deploy rel-2026.12.22-09 reduced DB_POOL_MAX from 50 to 5 and DB_ACQUIRE_TIMEOUT_MS from 3000 to 1500, starving concurrent requests for Postgres connections.",
+  "root_cause_category": "BAD_CONFIG_DEPLOY",
+  "confidence": {
+    "temporal_correlation": 0.97,
+    "cross_signal_corroboration": 0.96,
+    "hypothesis_elimination": 0.93,
+    "evidence_specificity": 0.97,
+    "overall_confidence": 0.96,
+    "rationale": "Config change rel-2026.12.22-09 (DB_POOL_MAX: 50->5) precedes 1500ms pool TimeoutError logs and 4850ms p99 latency spike by 3 minutes."
+  },
+  "supporting_evidence": [
+    {
+      "evidence_id": "EV-001",
+      "source": "metrics",
+      "query_or_tool": "read_metrics(last_n=0)",
+      "summary": "checkout-api.p99_latency_ms spiked to 4884.84 (baseline 116.66 +/- 8.11, z=588.0, +4087.4%)",
+      "raw_snippet": [
+        {
+          "signal_id": "SIG-002",
+          "metric_name": "p99_latency_ms",
+          "service": "checkout-api",
+          "observed_value": 4884.84,
+          "baseline_mean": 116.66,
+          "baseline_std": 8.11,
+          "z_score": 587.98,
+          "pct_change": 4087.39,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "checkout-api.p99_latency_ms spiked to 4884.84 (baseline 116.66 +/- 8.11, z=588.0, +4087.4%)"
+        },
+        {
+          "signal_id": "SIG-001",
+          "metric_name": "error_rate_pct",
+          "service": "checkout-api",
+          "observed_value": 18.54,
+          "baseline_mean": 0.21,
+          "baseline_std": 0.05,
+          "z_score": 365.8,
+          "pct_change": 8898.06,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "checkout-api.error_rate_pct spiked to 18.54 (baseline 0.21 +/- 0.05, z=365.8, +8898.1%)"
+        },
+        {
+          "signal_id": "SIG-003",
+          "metric_name": "rows_per_min",
+          "service": "orders_mart",
+          "observed_value": 516.84,
+          "baseline_mean": 852.08,
+          "baseline_std": 19.17,
+          "z_score": -17.49,
+          "pct_change": -39.34,
+          "severity": "critical",
+          "timestamp": "2026-12-22T10:59:00+00:00",
+          "description": "orders_mart.rows_per_min dropped to 516.84 (baseline 852.08 +/- 19.17, z=-17.5, -39.3%)"
+        }
+      ],
+      "relevance_score": 0.95,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    },
+    {
+      "evidence_id": "EV-002",
+      "source": "logs",
+      "query_or_tool": "query_logs()",
+      "summary": "Collected 3 diagnostic log lines.",
+      "raw_snippet": [
+        {
+          "timestamp": "2026-12-22T10:45:00+00:00",
+          "service": "checkout-api",
+          "level": "ERROR",
+          "message": "TimeoutError: Unable to acquire DB connection from pool (active=5/5, waiting=47) after 1500ms"
+        },
+        {
+          "timestamp": "2026-12-22T10:47:00+00:00",
+          "service": "checkout-api",
+          "level": "ERROR",
+          "message": "HTTP 503 Service Unavailable returned on POST /v2/orders (pool exhausted)"
+        },
+        {
+          "timestamp": "2026-12-22T10:49:00+00:00",
+          "service": "warehouse-loader",
+          "level": "WARN",
+          "message": "Upstream order volume dropped 38% due to checkout-api 503s"
+        }
+      ],
+      "relevance_score": 0.92,
+      "timestamp": "2026-12-22T10:49:00+00:00"
+    },
+    {
+      "evidence_id": "EV-003",
+      "source": "deploy_history",
+      "query_or_tool": "get_recent_deploys()",
+      "summary": "rel-2026.12.22-09 (checkout-api v2.4.0): Tune Postgres connection pool settings for cost reduction",
+      "raw_snippet": [
+        {
+          "deploy_id": "rel-2026.12.22-04",
+          "timestamp": "2026-12-22T10:10:00+00:00",
+          "service": "warehouse-loader",
+          "version": "v3.1.0",
+          "author": "ci-bot",
+          "summary": "Bump batch flush interval from 10s to 15s",
+          "diff": {
+            "BATCH_FLUSH_SEC": {
+              "old": 10,
+              "new": 15
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-07",
+          "timestamp": "2026-12-22T10:25:00+00:00",
+          "service": "etl-worker",
+          "version": "v1.12.4",
+          "author": "ananya.k",
+          "summary": "Add prometheus histogram for partition lag",
+          "diff": {
+            "METRICS_HISTOGRAM": {
+              "old": false,
+              "new": true
+            }
+          }
+        },
+        {
+          "deploy_id": "rel-2026.12.22-09",
+          "timestamp": "2026-12-22T10:41:00+00:00",
+          "service": "checkout-api",
+          "version": "v2.4.0",
+          "author": "dev.ops",
+          "summary": "Tune Postgres connection pool settings for cost reduction",
+          "diff": {
+            "DB_POOL_MAX": {
+              "old": 50,
+              "new": 5
+            },
+            "DB_ACQUIRE_TIMEOUT_MS": {
+              "old": 3000,
+              "new": 1500
+            }
+          }
+        }
+      ],
+      "relevance_score": 0.94,
+      "timestamp": "2026-12-22T10:41:00+00:00"
+    },
+    {
+      "evidence_id": "EV-004",
+      "source": "warehouse_sql",
+      "query_or_tool": "query_warehouse_sql(SELECT run_id, pipeline_name, status, records_processed, null_records, started_at FROM pipeline_runs ORDER BY started_at DESC LIMIT 5)",
+      "summary": "Read-only SQL verification returned 3 row(s).",
+      "raw_snippet": {
+        "schema_contract": [
+          {
+            "table_name": "orders",
+            "column_name": "order_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "merchant_id",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "amount_usd",
+            "data_type": "REAL",
+            "nullable": 0,
+            "expected_version": "v2"
+          },
+          {
+            "table_name": "orders",
+            "column_name": "payment_status",
+            "data_type": "TEXT",
+            "nullable": 0,
+            "expected_version": "v2"
+          }
+        ],
+        "query_result": [
+          {
+            "run_id": "run-103",
+            "pipeline_name": "etl-orders",
+            "status": "SUCCESS",
+            "records_processed": 520,
+            "null_records": 2,
+            "started_at": "2026-12-22T10:50:00+00:00"
+          },
+          {
+            "run_id": "run-102",
+            "pipeline_name": "etl-orders",
+            "status": "SUCCESS",
+            "records_processed": 848,
+            "null_records": 3,
+            "started_at": "2026-12-22T10:40:00+00:00"
+          },
+          {
+            "run_id": "run-101",
+            "pipeline_name": "etl-orders",
+            "status": "SUCCESS",
+            "records_processed": 850,
+            "null_records": 2,
+            "started_at": "2026-12-22T10:35:00+00:00"
+          }
+        ]
+      },
+      "relevance_score": 0.96,
+      "timestamp": "2026-12-22T10:59:00+00:00"
+    }
+  ],
+  "reasoning_trace": [
+    {
+      "step_number": 1,
+      "phase": "observe_and_detect",
+      "thought": "Scan all live platform metric streams against rolling baseline to detect statistically significant anomalies.",
+      "action": "read_metrics",
+      "action_input": {
+        "last_n": 0
+      },
+      "observation_summary": "Detected 3 abnormal signal(s). Primary: checkout-api.p99_latency_ms spiked to 4884.84 (baseline 116.66 +/- 8.11, z=588.0, +4087.4%)",
+      "hypothesis_update": "Focus investigation on checkout-api (p99_latency_ms) and its upstream dependencies.",
+      "duration_ms": 0.64
+    },
+    {
+      "step_number": 2,
+      "phase": "hypothesize",
+      "thought": "Map data lineage upstream of 'checkout-api' to bound candidate root-cause services.",
+      "action": "get_lineage",
+      "action_input": {},
+      "observation_summary": "Upstream lineage chain: checkout-api",
+      "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
+      "duration_ms": 0.04
+    },
+    {
+      "step_number": 3,
+      "phase": "investigate",
+      "thought": "Inspect WARN/ERROR and version-change logs across the pipeline around anomaly onset.",
+      "action": "query_logs",
+      "action_input": {
+        "service": null,
+        "level": null
+      },
+      "observation_summary": "Found 3 relevant log event(s) across ['checkout-api', 'checkout-api', 'warehouse-loader'].",
+      "hypothesis_update": "Correlate log signatures with recent deployments and warehouse data.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 4,
+      "phase": "investigate",
+      "thought": "Check recent deployments and configuration diffs immediately preceding the anomaly onset.",
+      "action": "get_recent_deploys",
+      "action_input": {},
+      "observation_summary": "Latest deploy rel-2026.12.22-09 on checkout-api (v2.4.0) at 2026-12-22T10:41:00+00:00: Tune Postgres connection pool settings for cost reduction",
+      "hypothesis_update": "Evaluate whether rel-2026.12.22-09 caused the observed p99_latency_ms anomaly.",
+      "duration_ms": 0.02
+    },
+    {
+      "step_number": 5,
+      "phase": "verify",
+      "thought": "Run strictly read-only AST-verified SELECT query on the analytical warehouse to confirm impact and rule out competing hypotheses.",
+      "action": "query_warehouse_sql",
+      "action_input": {
+        "sql": "SELECT run_id, pipeline_name, status, records_processed, null_records, started_at FROM pipeline_runs ORDER BY started_at DESC LIMIT 5"
+      },
+      "observation_summary": "Warehouse query returned 3 summary row(s): [{'run_id': 'run-103', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 520, 'null_records': 2, 'started_at': '2026-12-22T10:50:00+00:00'}, {'run_id': 'run-102', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 848, 'null_records': 3, 'started_at': '2026-12-22T10:40:00+00:00'}, {'run_id': 'run-101', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 850, 'null_records': 2, 'started_at': '2026-12-22T10:35:00+00:00'}]",
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
+      "duration_ms": 66.32
+    },
+    {
+      "step_number": 6,
+      "phase": "diagnose",
+      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "action": null,
+      "action_input": null,
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.96.",
+      "hypothesis_update": "Database connection pool exhaustion caused checkout-api p99 latency to spike +4,100% (4,850ms) and HTTP 503 error rate to jump to 18.4%, reducing downstream warehouse throughput by 38%.",
+      "duration_ms": 0.06
+    }
+  ],
+  "remediation_proposal": {
+    "proposal_id": "PROP-9BA17C",
+    "requires_human_approval": true,
+    "target_system": "checkout-api",
+    "recommended_action": "Revert rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
+    "rollback_or_fix_steps": [
+      "Approve config rollback of rel-2026.12.22-09 on checkout-api.",
+      "Verify active/waiting pool connections return to baseline (~12/50).",
+      "Add minimum pool-size guardrails in deployment policy."
+    ],
+    "estimated_risk": "LOW (config revert only)"
+  },
+  "read_only_audit_summary": {
+    "strict_read_only": true,
+    "total_tool_calls": 6,
+    "allowed_read_calls": 6,
+    "blocked_mutation_attempts": 0,
+    "audit_entries": [
+      {
+        "timestamp": "2026-12-22T06:10:45.582533+00:00",
+        "tool_name": "read_metrics",
+        "parameters": {
+          "service": null,
+          "metric": null,
+          "last_n": 0
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:45.583198+00:00",
+        "tool_name": "get_lineage",
+        "parameters": {},
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:45.583238+00:00",
+        "tool_name": "query_logs",
+        "parameters": {
+          "service": null,
+          "level": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:45.583265+00:00",
+        "tool_name": "get_recent_deploys",
+        "parameters": {
+          "service": null
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:45.583291+00:00",
+        "tool_name": "inspect_schema",
+        "parameters": {
+          "table_name": "orders"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "Approved read-only tool invocation."
+      },
+      {
+        "timestamp": "2026-12-22T06:10:45.648091+00:00",
+        "tool_name": "query_warehouse_sql",
+        "parameters": {
+          "sql": "SELECT run_id, pipeline_name, status, records_processed, null_records, started_at FROM pipeline_runs ORDER BY started_at DESC LIMIT 5"
+        },
+        "allowed": true,
+        "read_only_verified": true,
+        "reason": "AST-verified single SELECT query."
+      }
+    ]
+  },
+  "generated_at": "2026-12-22T06:10:45.649784+00:00"
+}
