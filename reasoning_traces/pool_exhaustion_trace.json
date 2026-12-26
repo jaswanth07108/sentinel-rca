@@ -1,5 +1,5 @@
 {
-  "incident_id": "INC-5972F34B",
+  "incident_id": "INC-03E6F8DD",
   "scenario_name": "pool_exhaustion",
   "engine_mode": "deterministic",
   "detected_signals": [
@@ -267,7 +267,7 @@
       },
       "observation_summary": "Detected 3 abnormal signal(s). Primary: checkout-api.p99_latency_ms spiked to 4884.84 (baseline 116.66 +/- 8.11, z=588.0, +4087.4%)",
       "hypothesis_update": "Focus investigation on checkout-api (p99_latency_ms) and its upstream dependencies.",
-      "duration_ms": 0.64
+      "duration_ms": 0.98
     },
     {
       "step_number": 2,
@@ -277,7 +277,7 @@
       "action_input": {},
       "observation_summary": "Upstream lineage chain: checkout-api",
       "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
-      "duration_ms": 0.04
+      "duration_ms": 0.05
     },
     {
       "step_number": 3,
@@ -311,31 +311,156 @@
         "sql": "SELECT run_id, pipeline_name, status, records_processed, null_records, started_at FROM pipeline_runs ORDER BY started_at DESC LIMIT 5"
       },
       "observation_summary": "Warehouse query returned 3 summary row(s): [{'run_id': 'run-103', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 520, 'null_records': 2, 'started_at': '2026-12-22T10:50:00+00:00'}, {'run_id': 'run-102', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 848, 'null_records': 3, 'started_at': '2026-12-22T10:40:00+00:00'}, {'run_id': 'run-101', 'pipeline_name': 'etl-orders', 'status': 'SUCCESS', 'records_processed': 850, 'null_records': 2, 'started_at': '2026-12-22T10:35:00+00:00'}]",
-      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
-      "duration_ms": 66.32
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and Level 2 approval package.",
+      "duration_ms": 48.86
     },
     {
       "step_number": 6,
-      "phase": "diagnose",
-      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "phase": "diagnose_and_stop_at_gate",
+      "thought": "Synthesize What/Where/Why, score confidence, build Level 2 remediation recommendation (risks, impact, validation, rollback), and halt at the Human Approval Gate.",
       "action": null,
       "action_input": null,
-      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.96.",
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.96. STOPPED at Human Approval Gate — 0 changes applied.",
       "hypothesis_update": "Database connection pool exhaustion caused checkout-api p99 latency to spike +4,100% (4,850ms) and HTTP 503 error rate to jump to 18.4%, reducing downstream warehouse throughput by 38%.",
-      "duration_ms": 0.06
+      "duration_ms": 0.07
     }
   ],
   "remediation_proposal": {
-    "proposal_id": "PROP-9BA17C",
+    "proposal_id": "PROP-041445",
     "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
     "target_system": "checkout-api",
-    "recommended_action": "Revert rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
-    "rollback_or_fix_steps": [
-      "Approve config rollback of rel-2026.12.22-09 on checkout-api.",
-      "Verify active/waiting pool connections return to baseline (~12/50).",
-      "Add minimum pool-size guardrails in deployment policy."
+    "recommended_action": "Revert config deploy rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
+    "execution_steps": [
+      "Obtain on-call SRE sign-off on this Approval Package.",
+      "Revert rel-2026.12.22-09 config map to DB_POOL_MAX=50, DB_ACQUIRE_TIMEOUT_MS=3000.",
+      "Trigger rolling config reload on checkout-api pods."
     ],
-    "estimated_risk": "LOW (config revert only)"
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Restoring DB_POOL_MAX=50 across all pods increases total Postgres connections.",
+        "mitigation": "Verify Postgres max_connections headroom (current active < 30% of limit) before reload."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "checkout-api",
+        "warehouse-loader",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart"
+      ],
+      "customer_or_sla_impact": "18.4% of live checkout requests failing with HTTP 503; 38% drop in order ingestion.",
+      "expected_recovery_time": "2-4 minutes after human approval",
+      "change_window_recommendation": "Immediate (P1 customer-facing degradation)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Check Postgres pg_stat_activity connection count and max_connections.",
+        "Confirm previous config revision (DB_POOL_MAX=50) diff is clean."
+      ],
+      "post_apply_smoke_tests": [
+        "Execute synthetic POST /v2/orders health probe and verify latency < 200ms.",
+        "Verify pool waiting count drops to 0 in checkout-api logs."
+      ],
+      "success_metrics": [
+        "checkout-api.p99_latency_ms returns to < 200ms.",
+        "checkout-api.error_rate_pct drops below 0.5%."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "Postgres CPU > 85% or connection limit errors appear after increasing DB_POOL_MAX."
+      ],
+      "rollback_steps": [
+        "Step down DB_POOL_MAX to intermediate safe value (e.g., 25) and enable PgBouncer pooling."
+      ],
+      "estimated_rollback_rto": "< 2 minutes",
+      "data_consistency_notes": "Config-only change; no schema or persisted data mutations."
+    }
+  },
+  "approval_package": {
+    "package_id": "PKG-4FD4927D",
+    "incident_id": "INC-03E6F8DD",
+    "scenario_name": "pool_exhaustion",
+    "approval_status": "PENDING_HUMAN_APPROVAL",
+    "changes_applied": false,
+    "human_approver": null,
+    "approved_at": null,
+    "diagnosis_summary": {
+      "what_went_wrong": "Database connection pool exhaustion caused checkout-api p99 latency to spike +4,100% (4,850ms) and HTTP 503 error rate to jump to 18.4%, reducing downstream warehouse throughput by 38%.",
+      "where": "checkout-api (v2.4.0, config deploy rel-2026.12.22-09)",
+      "why": "Deploy rel-2026.12.22-09 reduced DB_POOL_MAX from 50 to 5 and DB_ACQUIRE_TIMEOUT_MS from 3000 to 1500, starving concurrent requests for Postgres connections.",
+      "root_cause_category": "BAD_CONFIG_DEPLOY",
+      "overall_confidence": 0.96
+    },
+    "remediation_proposal": {
+      "proposal_id": "PROP-041445",
+      "requires_human_approval": true,
+      "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+      "changes_applied": false,
+      "target_system": "checkout-api",
+      "recommended_action": "Revert config deploy rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
+      "execution_steps": [
+        "Obtain on-call SRE sign-off on this Approval Package.",
+        "Revert rel-2026.12.22-09 config map to DB_POOL_MAX=50, DB_ACQUIRE_TIMEOUT_MS=3000.",
+        "Trigger rolling config reload on checkout-api pods."
+      ],
+      "estimated_risk": "LOW",
+      "risks": [
+        {
+          "risk_id": "RISK-01",
+          "severity": "MEDIUM",
+          "description": "Restoring DB_POOL_MAX=50 across all pods increases total Postgres connections.",
+          "mitigation": "Verify Postgres max_connections headroom (current active < 30% of limit) before reload."
+        }
+      ],
+      "impact": {
+        "affected_services": [
+          "checkout-api",
+          "warehouse-loader",
+          "orders_mart"
+        ],
+        "affected_tables_or_topics": [
+          "orders_mart"
+        ],
+        "customer_or_sla_impact": "18.4% of live checkout requests failing with HTTP 503; 38% drop in order ingestion.",
+        "expected_recovery_time": "2-4 minutes after human approval",
+        "change_window_recommendation": "Immediate (P1 customer-facing degradation)"
+      },
+      "validation_approach": {
+        "pre_apply_checks": [
+          "Check Postgres pg_stat_activity connection count and max_connections.",
+          "Confirm previous config revision (DB_POOL_MAX=50) diff is clean."
+        ],
+        "post_apply_smoke_tests": [
+          "Execute synthetic POST /v2/orders health probe and verify latency < 200ms.",
+          "Verify pool waiting count drops to 0 in checkout-api logs."
+        ],
+        "success_metrics": [
+          "checkout-api.p99_latency_ms returns to < 200ms.",
+          "checkout-api.error_rate_pct drops below 0.5%."
+        ]
+      },
+      "rollback_considerations": {
+        "rollback_triggers": [
+          "Postgres CPU > 85% or connection limit errors appear after increasing DB_POOL_MAX."
+        ],
+        "rollback_steps": [
+          "Step down DB_POOL_MAX to intermediate safe value (e.g., 25) and enable PgBouncer pooling."
+        ],
+        "estimated_rollback_rto": "< 2 minutes",
+        "data_consistency_notes": "Config-only change; no schema or persisted data mutations."
+      }
+    },
+    "read_only_verified": true,
+    "package_sha256": "032f84d2fbc5903d30650703c920905f00d0c7a8e06b78b8e81f34abae872c1f",
+    "created_at": "2026-12-26T05:55:41.726312+00:00"
   },
   "read_only_audit_summary": {
     "strict_read_only": true,
@@ -344,7 +469,7 @@
     "blocked_mutation_attempts": 0,
     "audit_entries": [
       {
-        "timestamp": "2026-12-22T06:10:45.582533+00:00",
+        "timestamp": "2026-12-26T05:55:41.676048+00:00",
         "tool_name": "read_metrics",
         "parameters": {
           "service": null,
@@ -356,7 +481,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:45.583198+00:00",
+        "timestamp": "2026-12-26T05:55:41.677065+00:00",
         "tool_name": "get_lineage",
         "parameters": {},
         "allowed": true,
@@ -364,7 +489,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:45.583238+00:00",
+        "timestamp": "2026-12-26T05:55:41.677117+00:00",
         "tool_name": "query_logs",
         "parameters": {
           "service": null,
@@ -375,7 +500,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:45.583265+00:00",
+        "timestamp": "2026-12-26T05:55:41.677150+00:00",
         "tool_name": "get_recent_deploys",
         "parameters": {
           "service": null
@@ -385,7 +510,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:45.583291+00:00",
+        "timestamp": "2026-12-26T05:55:41.677180+00:00",
         "tool_name": "inspect_schema",
         "parameters": {
           "table_name": "orders"
@@ -395,7 +520,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:45.648091+00:00",
+        "timestamp": "2026-12-26T05:55:41.724686+00:00",
         "tool_name": "query_warehouse_sql",
         "parameters": {
           "sql": "SELECT run_id, pipeline_name, status, records_processed, null_records, started_at FROM pipeline_runs ORDER BY started_at DESC LIMIT 5"
@@ -406,5 +531,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-22T06:10:45.649784+00:00"
+  "generated_at": "2026-12-26T05:55:41.726203+00:00"
 }

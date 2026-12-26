@@ -1,35 +1,28 @@
-"""Generates SentinelRCA_Presentation.pptx using python-pptx."""
+"""Generates SentinelRCA_Presentation.pptx (Level 1 + Level 2 Final Stage) using python-pptx."""
 
 from pathlib import Path
 from pptx import Presentation
-from pptx.util import Inches, Pt
+from pptx.util import Pt
 
 
 SLIDES = [
     (
-        "SentinelRCA",
+        "SentinelRCA — Complete Solution (Level 1 + Level 2)",
         [
-            "Autonomous, Strictly Read-Only Detection & Root Cause Diagnosis",
-            "Observes abnormal signals -> Investigates across telemetry -> Diagnoses What, Where & Why",
-            "Enforces 3-layer read-only guardrails (Allowlist + sqlglot AST + SQLite mode=ro)",
+            "Autonomous Read-Only Detection, Root Cause Diagnosis & Human-Gated Remediation",
+            "Level 1: Observe -> Investigate -> Diagnose What, Where, Why with Confidence & Evidence",
+            "Level 2: Remediation Recommendation (Risks, Impact, Validation, Rollback) + Approval Package",
+            "Strict Safety: Zero mutations; agent STOPS at the Human Approval Gate (changes_applied = False)",
         ],
     ),
     (
-        "Problem & Motivation",
+        "End-to-End Architecture",
         [
-            "Data platforms fail across microservices, Kafka, ETL workers, and warehouses.",
-            "Silent failures (schema drift, partition skew, truncation) breach SLAs without clear root cause.",
-            "Agents investigating live systems must NEVER mutate data or configs.",
-        ],
-    ),
-    (
-        "5-Phase Agentic Workflow",
-        [
-            "1. Observe & Detect: Rolling z-score & % delta anomaly detection on live metrics.",
-            "2. Lineage Mapping: Traverse upstream DAG to bound candidate services.",
-            "3. Multi-Source Investigation: Correlate logs, deploy/config diffs, and schema contracts.",
-            "4. Read-Only SQL Verification: AST-validated SELECT queries confirm warehouse impact.",
-            "5. Diagnosis & Approval Proposal: Calibrated 4-factor confidence + human-approved fix.",
+            "1. Observe & Detect: Rolling z-score & % delta detector on live metric streams.",
+            "2. Read-Only Investigate: Lineage DAG, logs, deploy diffs, and sqlglot AST-verified SELECT SQL.",
+            "3. Diagnose & Score: 4-factor confidence scoring (93-96%) with supporting evidence.",
+            "4. Level 2 Approval Package: SHA-256 signed package with Risks, Impact, Validation, Rollback.",
+            "5. Human Approval Gate: Hard-stop via ApprovalGate.attempt_apply() — 0 changes applied.",
         ],
     ),
     (
@@ -42,13 +35,23 @@ SLIDES = [
         ],
     ),
     (
-        "Validated Scenarios & Results",
+        "Level 2: Remediation & Human Approval Gate",
         [
-            "Schema Drift (95% confidence): checkout-api v2.4.1 renamed payment_status -> payment_state.",
-            "Pool Exhaustion (96% confidence): rel-2026.12.22-09 lowered DB_POOL_MAX from 50 to 5.",
-            "Partition Skew (94% confidence): Merchant M-9999 flash sale flooded Kafka partition 3.",
-            "Silent Truncation (93% confidence): currency-normalizer v1.8.0 int-cast bug cut revenue 68%.",
-            "20/20 automated pytest checks passing; reasoning traces archived in reasoning_traces/.",
+            "Risks & Mitigations: Severity-tagged operational/data risks with concrete mitigations.",
+            "Impact Assessment: Affected services, tables/topics, SLA impact, and recovery time.",
+            "Validation Approach: Pre-apply readiness checks + post-apply smoke tests & success metrics.",
+            "Rollback Considerations: Explicit rollback triggers, steps, and RTO (< 2-5 min).",
+            "Hard Gate: Agent halts at STOPPED_AT_HUMAN_APPROVAL_GATE; requires human sign-off.",
+        ],
+    ),
+    (
+        "Validated Scenarios & Live Demo",
+        [
+            "Schema Drift (95%): checkout-api v2.4.1 renamed payment_status -> payment_state (RTO < 3m).",
+            "Pool Exhaustion (96%): rel-2026.12.22-09 cut DB_POOL_MAX 50 -> 5 (RTO < 2m).",
+            "Partition Skew (94%): Merchant M-9999 flooded Kafka partition 3 (RTO < 5m).",
+            "Silent Truncation (93%): currency-normalizer v1.8.0 int-cast bug cut revenue 68% (RTO < 5m).",
+            "Live Demo: FastAPI Dashboard + Rich CLI + 24/24 passing pytest checks.",
         ],
     ),
 ]
@@ -64,7 +67,7 @@ def main() -> None:
         for i, b in enumerate(bullets):
             p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
             p.text = b
-            p.font.size = Pt(20)
+            p.font.size = Pt(19)
             p.space_after = Pt(10)
 
     out = Path(__file__).resolve().parent / "SentinelRCA_Presentation.pptx"

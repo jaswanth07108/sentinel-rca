@@ -1,11 +1,14 @@
-"""SentinelRCA Agentic Workflow.
+"""SentinelRCA Agentic Workflow (Level 1 + Level 2).
 
-Executes a structured, strictly read-only 5-phase investigation:
-1. Observe & Detect abnormal signals from live metric streams
-2. Map upstream/downstream lineage & blast radius
-3. Hypothesize & Investigate across logs, deployments, schema registry, and warehouse SQL
-4. Synthesize Root Cause (What, Where, Why) via Gemini (if GEMINI_API_KEY set) or Deterministic Engine
-5. Score Confidence & emit a Human-Approval-Required Remediation Proposal
+Executes a structured, strictly read-only investigation and stops at the human approval gate:
+Level 1:
+  1. Observe & Detect abnormal signals from live metric streams
+  2. Map upstream/downstream lineage & blast radius
+  3. Hypothesize & Investigate across logs, deployments, schema registry, and warehouse SQL
+  4. Synthesize Root Cause (What, Where, Why) via Gemini (if GEMINI_API_KEY set) or Deterministic Engine
+Level 2:
+  5. Emit Remediation Recommendation (Risks, Impact, Validation Approach, Rollback Considerations)
+  6. Generate SHA-256 Approval Package & STOP at the Human Approval Gate (0 changes applied)
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import time
 import uuid
 from typing import Any, Dict, List
 
+from sentinel_rca.approval import ApprovalGate
 from sentinel_rca.detector import AnomalyDetector
 from sentinel_rca.guardrails import ReadOnlyGuard
 from sentinel_rca.models import (
@@ -23,15 +27,19 @@ from sentinel_rca.models import (
     ConfidenceBreakdown,
     DiagnosisReport,
     EvidenceItem,
+    ImpactAssessment,
     ReasoningStep,
     RemediationProposal,
+    RiskItem,
+    RollbackConsiderations,
+    ValidationApproach,
 )
 from sentinel_rca.platform_sim import LiveDataPlatformSimulator
 from sentinel_rca.tools import ReadOnlyToolRegistry
 
 
 class SentinelRCAAgent:
-    """Autonomous read-only Root Cause Analysis agent."""
+    """Autonomous read-only Root Cause Analysis & Advisory Remediation agent."""
 
     def __init__(self, use_llm: bool = True) -> None:
         self.use_llm = use_llm and bool(os.getenv("GEMINI_API_KEY"))
@@ -170,7 +178,7 @@ class SentinelRCAAgent:
                 action="query_warehouse_sql",
                 action_input={"sql": sql_query},
                 observation_summary=f"Warehouse query returned {len(sql_rows)} summary row(s): {sql_rows[:3]}",
-                hypothesis_update="Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
+                hypothesis_update="Warehouse data confirms the causal mechanism; ready to synthesize root cause and Level 2 approval package.",
                 duration_ms=dt,
             )
         )
@@ -186,7 +194,7 @@ class SentinelRCAAgent:
             )
         )
 
-        # --- PHASE 4 & 5: SYNTHESIZE DIAGNOSIS & CONFIDENCE ---
+        # --- PHASE 4 & 5: SYNTHESIZE DIAGNOSIS, LEVEL 2 RECOMMENDATION & APPROVAL PACKAGE ---
         t0 = time.perf_counter()
         diagnosis_fields = self._synthesize_diagnosis(
             signals=signals,
@@ -207,17 +215,20 @@ class SentinelRCAAgent:
         trace.append(
             ReasoningStep(
                 step_number=6,
-                phase="diagnose",
-                thought="Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+                phase="diagnose_and_stop_at_gate",
+                thought="Synthesize What/Where/Why, score confidence, build Level 2 remediation recommendation (risks, impact, validation, rollback), and halt at the Human Approval Gate.",
                 action=None,
                 action_input=None,
-                observation_summary=f"Diagnosis finalized ({engine_mode}) with confidence {diagnosis_fields['confidence'].overall_confidence:.2f}.",
+                observation_summary=(
+                    f"Diagnosis finalized ({engine_mode}) with confidence {diagnosis_fields['confidence'].overall_confidence:.2f}. "
+                    "STOPPED at Human Approval Gate — 0 changes applied."
+                ),
                 hypothesis_update=diagnosis_fields["what_went_wrong"],
                 duration_ms=dt,
             )
         )
 
-        return DiagnosisReport(
+        report = DiagnosisReport(
             incident_id=f"INC-{uuid.uuid4().hex[:8].upper()}",
             scenario_name=platform.scenario,
             engine_mode=engine_mode,
@@ -232,6 +243,8 @@ class SentinelRCAAgent:
             remediation_proposal=diagnosis_fields["remediation_proposal"],
             read_only_audit_summary=guard.summary(),
         )
+        report.approval_package = ApprovalGate.build_approval_package(report)
+        return report
 
     def _trace_upstream(self, lineage: Dict[str, Any], target_service: str) -> List[str]:
         reverse_adj: Dict[str, List[str]] = {}
@@ -283,7 +296,6 @@ class SentinelRCAAgent:
         upstream_chain: List[str],
     ) -> Dict[str, Any]:
         metric_names = {s.metric_name for s in signals}
-        latest_deploy = deploys[-1]
         log_blob = " ".join(l["message"] for l in anom_logs)
 
         if "null_rate_pct" in metric_names and "payment_state" in log_blob:
@@ -303,13 +315,61 @@ class SentinelRCAAgent:
                 "remediation_proposal": RemediationProposal(
                     proposal_id=f"PROP-{uuid.uuid4().hex[:6].upper()}",
                     target_system="checkout-api / etl-worker",
-                    recommended_action="Roll back checkout-api to v2.4.0 or add dual-field fallback ('payment_status' / 'payment_state') in etl-worker.",
-                    rollback_or_fix_steps=[
-                        "Approve rollback of rel-2026.12.22-11 on checkout-api OR deploy hotfix mapping payment_state -> payment_status.",
-                        "Backfill NULL payment_status rows in orders_mart from raw Kafka topic orders.v2.",
-                        "Enforce CI schema contract checks against schema_registry before deploy.",
+                    recommended_action="Roll back checkout-api to v2.4.0 or deploy a dual-field parser fallback ('payment_status' / 'payment_state') in etl-worker, then backfill affected orders_mart rows.",
+                    execution_steps=[
+                        "Obtain SRE & Payments lead sign-off on this Approval Package.",
+                        "Roll back checkout-api deploy rel-2026.12.22-11 to v2.4.0 (or deploy etl-worker dual-key hotfix).",
+                        "Run idempotent backfill for orders_mart rows ingested after 10:42 UTC from Kafka topic orders.v2.",
+                        "Enable CI schema contract gating against schema_registry.",
                     ],
-                    estimated_risk="LOW (read-only proposal; rollback restores v2.4.0 contract)",
+                    estimated_risk="LOW",
+                    risks=[
+                        RiskItem(
+                            risk_id="RISK-01",
+                            severity="LOW",
+                            description="Rolling restart of checkout-api may cause brief (<5s) connection resets on in-flight requests.",
+                            mitigation="Use graceful pod draining with PodDisruptionBudget minAvailable=80%.",
+                        ),
+                        RiskItem(
+                            risk_id="RISK-02",
+                            severity="MEDIUM",
+                            description="Downstream consumers expecting 'payment_state' (if any were updated) could break on rollback.",
+                            mitigation="Verify zero consumers depend on 'payment_state' via schema_registry before rollback, or prefer dual-field emission.",
+                        ),
+                    ],
+                    impact=ImpactAssessment(
+                        affected_services=["checkout-api", "etl-worker", "warehouse-loader"],
+                        affected_tables_or_topics=["orders_mart", "topic:orders.v2"],
+                        customer_or_sla_impact="Analytics freshness SLA breached (185s > 120s); 42.8% of recent order analytics lack payment_status.",
+                        expected_recovery_time="5-10 minutes after human approval (plus ~15 min backfill)",
+                        change_window_recommendation="Immediate (rolling deployment, zero scheduled downtime)",
+                    ),
+                    validation_approach=ValidationApproach(
+                        pre_apply_checks=[
+                            "Verify checkout-api:v2.4.0 container image digest exists in artifact registry.",
+                            "Confirm schema_registry contract for orders.v2 expects 'payment_status' (non-null).",
+                        ],
+                        post_apply_smoke_tests=[
+                            "Inspect 100 newly emitted OrderEvents in staging/canary for 'payment_status' presence.",
+                            "Run read-only SQL check: SELECT COUNT(*) FROM orders WHERE payment_status IS NULL AND created_at > :fix_ts.",
+                        ],
+                        success_metrics=[
+                            "orders_mart.null_rate_pct returns to < 1.0% within 5 minutes.",
+                            "etl-worker.ingestion_lag_sec drops below 15s (SLA < 120s).",
+                        ],
+                    ),
+                    rollback_considerations=RollbackConsiderations(
+                        rollback_triggers=[
+                            "checkout-api HTTP 5xx error rate exceeds 1.0% after rollback/hotfix.",
+                            "etl-worker SchemaValidationWarning persists after 3 minutes.",
+                        ],
+                        rollback_steps=[
+                            "Re-pin checkout-api deployment to previous stable digest or switch to dual-field emitter.",
+                            "Pause warehouse-loader scheduled merge until etl-worker parser is aligned.",
+                        ],
+                        estimated_rollback_rto="< 3 minutes",
+                        data_consistency_notes="Kafka topic orders.v2 retains raw events for 7 days; no data is permanently lost.",
+                    ),
                 ),
             }
 
@@ -330,13 +390,52 @@ class SentinelRCAAgent:
                 "remediation_proposal": RemediationProposal(
                     proposal_id=f"PROP-{uuid.uuid4().hex[:6].upper()}",
                     target_system="checkout-api",
-                    recommended_action="Revert rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
-                    rollback_or_fix_steps=[
-                        "Approve config rollback of rel-2026.12.22-09 on checkout-api.",
-                        "Verify active/waiting pool connections return to baseline (~12/50).",
-                        "Add minimum pool-size guardrails in deployment policy.",
+                    recommended_action="Revert config deploy rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
+                    execution_steps=[
+                        "Obtain on-call SRE sign-off on this Approval Package.",
+                        "Revert rel-2026.12.22-09 config map to DB_POOL_MAX=50, DB_ACQUIRE_TIMEOUT_MS=3000.",
+                        "Trigger rolling config reload on checkout-api pods.",
                     ],
-                    estimated_risk="LOW (config revert only)",
+                    estimated_risk="LOW",
+                    risks=[
+                        RiskItem(
+                            risk_id="RISK-01",
+                            severity="MEDIUM",
+                            description="Restoring DB_POOL_MAX=50 across all pods increases total Postgres connections.",
+                            mitigation="Verify Postgres max_connections headroom (current active < 30% of limit) before reload.",
+                        ),
+                    ],
+                    impact=ImpactAssessment(
+                        affected_services=["checkout-api", "warehouse-loader", "orders_mart"],
+                        affected_tables_or_topics=["orders_mart"],
+                        customer_or_sla_impact="18.4% of live checkout requests failing with HTTP 503; 38% drop in order ingestion.",
+                        expected_recovery_time="2-4 minutes after human approval",
+                        change_window_recommendation="Immediate (P1 customer-facing degradation)",
+                    ),
+                    validation_approach=ValidationApproach(
+                        pre_apply_checks=[
+                            "Check Postgres pg_stat_activity connection count and max_connections.",
+                            "Confirm previous config revision (DB_POOL_MAX=50) diff is clean.",
+                        ],
+                        post_apply_smoke_tests=[
+                            "Execute synthetic POST /v2/orders health probe and verify latency < 200ms.",
+                            "Verify pool waiting count drops to 0 in checkout-api logs.",
+                        ],
+                        success_metrics=[
+                            "checkout-api.p99_latency_ms returns to < 200ms.",
+                            "checkout-api.error_rate_pct drops below 0.5%.",
+                        ],
+                    ),
+                    rollback_considerations=RollbackConsiderations(
+                        rollback_triggers=[
+                            "Postgres CPU > 85% or connection limit errors appear after increasing DB_POOL_MAX.",
+                        ],
+                        rollback_steps=[
+                            "Step down DB_POOL_MAX to intermediate safe value (e.g., 25) and enable PgBouncer pooling.",
+                        ],
+                        estimated_rollback_rto="< 2 minutes",
+                        data_consistency_notes="Config-only change; no schema or persisted data mutations.",
+                    ),
                 ),
             }
 
@@ -356,13 +455,52 @@ class SentinelRCAAgent:
                 ),
                 "remediation_proposal": RemediationProposal(
                     proposal_id=f"PROP-{uuid.uuid4().hex[:6].upper()}",
-                    target_system="checkout-api / kafka-events",
-                    recommended_action="Switch Kafka partition key from merchant_id to composite (merchant_id + order_id_hash) or salt hot merchant keys.",
-                    rollback_or_fix_steps=[
-                        "Approve producer partitioning update to distribute M-9999 across all partitions.",
-                        "Temporarily increase max.poll.interval.ms or reduce max.poll.records on etl-worker.",
+                    target_system="checkout-api / kafka-events / etl-worker",
+                    recommended_action="Salt hot merchant partition key (merchant_id + order_id_hash % N) in producer and tune etl-worker max.poll.records.",
+                    execution_steps=[
+                        "Obtain Platform & Data Eng lead sign-off on this Approval Package.",
+                        "Deploy producer key-salting for merchant M-9999 across all partitions.",
+                        "Tune etl-worker max.poll.records=250 to prevent rebalance loops while draining partition 3 backlog.",
                     ],
-                    estimated_risk="MEDIUM (requires producer config rollout)",
+                    estimated_risk="MEDIUM",
+                    risks=[
+                        RiskItem(
+                            risk_id="RISK-01",
+                            severity="MEDIUM",
+                            description="Changing partition key relaxes strict per-merchant ordering across partitions.",
+                            mitigation="Confirmed orders_mart deduplicates by order_id + created_at; per-merchant strict ordering is not required.",
+                        ),
+                    ],
+                    impact=ImpactAssessment(
+                        affected_services=["kafka-events", "etl-worker", "orders_mart"],
+                        affected_tables_or_topics=["topic:orders.v2 (partition 3)", "orders_mart"],
+                        customer_or_sla_impact="412s ingestion delay on M-9999 flash sale orders; partitions 0-2 unaffected.",
+                        expected_recovery_time="10-15 minutes to drain partition 3 backlog",
+                        change_window_recommendation="Immediate (canary on 1 producer instance first)",
+                    ),
+                    validation_approach=ValidationApproach(
+                        pre_apply_checks=[
+                            "Verify downstream warehouse-loader merge is idempotent on order_id.",
+                            "Confirm consumer group etl-orders has spare CPU/memory on pods 0-2.",
+                        ],
+                        post_apply_smoke_tests=[
+                            "Verify M-9999 messages distribute evenly (~25% per partition) across partitions 0-3.",
+                            "Confirm zero consumer group rebalance events for 5 consecutive minutes.",
+                        ],
+                        success_metrics=[
+                            "etl-worker.ingestion_lag_sec drops below 20s across all partitions.",
+                        ],
+                    ),
+                    rollback_considerations=RollbackConsiderations(
+                        rollback_triggers=[
+                            "Duplicate key errors or consumer deserialization failures appear.",
+                        ],
+                        rollback_steps=[
+                            "Revert producer partitioner to merchant_id and scale up partition 3 dedicated consumer.",
+                        ],
+                        estimated_rollback_rto="< 5 minutes",
+                        data_consistency_notes="At-least-once delivery preserved; order_id primary key prevents duplicates.",
+                    ),
                 ),
             }
 
@@ -378,18 +516,56 @@ class SentinelRCAAgent:
                 hypothesis_elimination=0.90,
                 evidence_specificity=0.94,
                 overall_confidence=0.93,
-                rationale="Revenue metric dropped 68% right after currency-normalizer v1.8.0 deploy; warehouse SQL shows post_deploy avg_amount_usd dropped from ~$55 to ~$17 while row count stayed normal.",
+                rationale="Revenue metric dropped 68% right after currency-normalizer v1.8.0 deploy; warehouse SQL shows post_deploy avg_amount_usd dropped from ~$54 to ~$18 while row count stayed normal.",
             ),
             "remediation_proposal": RemediationProposal(
                 proposal_id=f"PROP-{uuid.uuid4().hex[:6].upper()}",
-                target_system="currency-normalizer",
-                recommended_action="Roll back currency-normalizer to v1.7.x and recompute affected orders_mart partitions.",
-                rollback_or_fix_steps=[
-                    "Approve rollback of rel-2026.12.22-14 on currency-normalizer.",
-                    "Replay OrderEvents from checkout-api / Kafka for the affected window.",
-                    "Add automated revenue-distribution anomaly assertion in warehouse-loader.",
+                target_system="currency-normalizer / orders_mart",
+                recommended_action="Roll back currency-normalizer to v1.7.x and replay OrderEvents from the 10:43 UTC window to restore accurate amount_usd values.",
+                execution_steps=[
+                    "Obtain Payments & Analytics lead sign-off on this Approval Package.",
+                    "Roll back currency-normalizer deploy rel-2026.12.22-14 to v1.7.x.",
+                    "Replay raw OrderEvents from checkout-api / Kafka for orders after 10:43 UTC into staging, verify totals, then merge.",
                 ],
-                estimated_risk="LOW (safe rollback + idempotent replay)",
+                estimated_risk="LOW",
+                risks=[
+                    RiskItem(
+                        risk_id="RISK-01",
+                        severity="MEDIUM",
+                        description="Financial dashboards will reflect corrected +68% revenue jump once replay completes.",
+                        mitigation="Annotate BI dashboards with incident window and notify finance stakeholders prior to backfill.",
+                    ),
+                ],
+                impact=ImpactAssessment(
+                    affected_services=["currency-normalizer", "warehouse-loader", "orders_mart"],
+                    affected_tables_or_topics=["orders_mart.amount_usd"],
+                    customer_or_sla_impact="Zero checkout failures, but financial reporting understates revenue by ~68% since 10:43 UTC.",
+                    expected_recovery_time="15-20 minutes (rollback + idempotent replay)",
+                    change_window_recommendation="Immediate rollback; schedule backfill verification with Analytics",
+                ),
+                validation_approach=ValidationApproach(
+                    pre_apply_checks=[
+                        "Verify currency-normalizer:v1.7.x unit tests pass for decimal cent conversion.",
+                        "Confirm raw un-truncated amounts exist in upstream checkout-api event log.",
+                    ],
+                    post_apply_smoke_tests=[
+                        "Compare replayed order amounts against checkout-api source-of-truth for 50 sample orders.",
+                        "Run read-only SQL check confirming post_fix AVG(amount_usd) returns to ~$54 baseline.",
+                    ],
+                    success_metrics=[
+                        "orders_mart.revenue_per_min_usd returns to $40k-$44k/min baseline.",
+                    ],
+                ),
+                rollback_considerations=RollbackConsiderations(
+                    rollback_triggers=[
+                        "currency-normalizer v1.7.x exhibits elevated CPU or serialization errors.",
+                    ],
+                    rollback_steps=[
+                        "Pause warehouse-loader writes for orders_mart until patched v1.8.1 is verified.",
+                    ],
+                    estimated_rollback_rto="< 5 minutes",
+                    data_consistency_notes="Backfill must run into a staging table and reconcile sum(amount_usd) before swapping.",
+                ),
             ),
         }
 

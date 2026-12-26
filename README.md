@@ -1,57 +1,51 @@
-# SentinelRCA — Autonomous Read-Only Detection & Root Cause Diagnosis Agent
+# SentinelRCA — Autonomous Read-Only Detection, RCA & Human-Gated Remediation (Level 1 + Level 2)
 
-**SentinelRCA** is an AI agentic workflow that observes live data platform telemetry, detects abnormal signals, investigates across metrics, logs, data lineage, deployment history, and analytical warehouse tables, and diagnoses **what went wrong, where, and why** — with a transparent **confidence score** and **supporting evidence**.
+**SentinelRCA** is an end-to-end AI agentic workflow covering both **Level 1 (Detection & Root Cause Diagnosis)** and **Level 2 (Remediation Recommendation & Human Approval Gate)**:
 
-> **Strict Read-Only Guarantee:** Every tool invocation and SQL query is validated by a 3-layer read-only enforcement engine (`ReadOnlyGuard` allowlist + `sqlglot` AST parser + SQLite `mode=ro` & `PRAGMA query_only=ON`). Remediation actions are emitted only as **human-approval-required proposals**.
+- **Level 1 (Observe -> Detect -> Investigate -> Diagnose):** Observes live data platform telemetry, detects abnormal signals, investigates across metrics, logs, data lineage, deployment history, and analytical warehouse tables, and diagnoses **What went wrong, Where, and Why** with a calibrated **Confidence Score** and **Supporting Evidence**.
+- **Level 2 (Recommend -> Package -> Stop at Human Approval Gate):** Produces a structured remediation recommendation with **Risks & Mitigations**, **Impact Assessment**, **Validation Approach**, and **Rollback Considerations**, packages it into a **SHA-256 signed Approval Package**, and **halts at the Human Approval Gate with 0 changes applied**.
+
+> **Strict Read-Only & Zero-Mutation Guarantee:** Every tool call is validated by `ReadOnlyGuard` (allowlist + `sqlglot` AST parser + SQLite `?mode=ro` & `PRAGMA query_only=ON`). Any attempt to mutate data or auto-apply remediation is hard-blocked by `ApprovalGate.attempt_apply()`.
 
 ---
 
-## Repository Contents (Submission Checklist)
+## Repository Contents
 
 | Artifact | Location | Description |
 | :--- | :--- | :--- |
-| **Source Code** | [`sentinel_rca/`](sentinel_rca/) & [`app.py`](app.py) | Core agent, anomaly detector, read-only guardrails, platform simulator, CLI & FastAPI Web UI |
-| **Design Document** | [`DESIGN.md`](DESIGN.md) | Architecture, 5-phase investigation loop, read-only security model, confidence scoring |
-| **Approval Packages** | [`approval_packages/`](approval_packages/) | Read-only tool manifest (`read_only_policy.json`), governance (`POLICY.md`), remediation approval template |
+| **Source Code** | [`sentinel_rca/`](sentinel_rca/) & [`app.py`](app.py) | Core agent, anomaly detector, read-only guardrails, `ApprovalGate`, platform simulator, CLI & Live Demo Web UI |
+| **Design Document** | [`DESIGN.md`](DESIGN.md) | Architecture, 5-phase investigation loop, 3-layer read-only enforcement, Level 2 approval gate |
+| **Approval Packages** | [`approval_packages/`](approval_packages/) | Read-only policy (`read_only_policy.json`), governance (`POLICY.md`), and generated SHA-256 packages in `approval_packages/generated/` |
 | **Reasoning Traces** | [`reasoning_traces/`](reasoning_traces/) | Captured end-to-end JSON reasoning traces & evidence for all 4 failure scenarios |
 | **Usage Declaration** | [`USAGE_DECLARATION.md`](USAGE_DECLARATION.md) | Disclosure of AI models, tools, simulated datasets, and read-only compliance |
-| **Presentation** | [`presentation/`](presentation/) | Interactive HTML slide deck (`index.html`) + PowerPoint generator (`generate_pptx.py`) |
-| **Automated Tests** | [`tests/`](tests/) | 20 unit & E2E tests covering guardrails, anomaly detection, and diagnosis accuracy |
+| **Presentation** | [`presentation/`](presentation/) | Interactive HTML slide deck (`index.html`) + PowerPoint deck (`SentinelRCA_Presentation.pptx`) |
+| **Automated Tests** | [`tests/`](tests/) | 24 unit & E2E tests covering guardrails, detector, E2E RCA, and Level 2 approval gate |
 
 ---
 
-## Quickstart
+## Live Demo & Quickstart
 
 ### 1. Install Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Run the Interactive Web Dashboard
+### 2. Launch the Interactive Live Demo Dashboard
 ```bash
-uvicorn app:app --reload --port 8000
+python -m uvicorn app:app --reload --port 8000
 ```
-Open `http://localhost:8000` in your browser to:
-- Trigger any of the **4 live platform anomaly scenarios** (`schema_drift`, `pool_exhaustion`, `partition_skew`, `silent_truncation`)
-- Inspect the **Root Cause Diagnosis**, **Confidence Breakdown**, **Reasoning Trace**, and **Supporting Evidence**
-- Test the **Read-Only Guardrail** live by attempting a blocked `DROP TABLE orders;` query
+Open `http://127.0.0.1:8000` in your browser to:
+- Run the full **Level 1 + Level 2** workflow on any of the 4 live scenarios.
+- Inspect **Risks, Impact, Validation Approach, Rollback Considerations**, and the **SHA-256 Approval Package**.
+- Click **Test Read-Only Block (DROP TABLE)** and **Test Approval Gate (Attempt Auto-Apply)** to demonstrate live safety enforcement.
+- Download the signed Approval Package JSON.
 
 ### 3. Run via CLI
 ```bash
-python -m sentinel_rca.cli --scenario schema_drift
+python -m sentinel_rca.cli --scenario schema_drift --save-approval-dir approval_packages/generated
 ```
-*(Optional)* Set `GEMINI_API_KEY` to enable Gemini 2.5 Flash synthesis on top of the gathered read-only evidence; without an API key, SentinelRCA automatically runs its deterministic causal-inference engine.
 
-### 4. Run Tests
+### 4. Run All 24 Automated Tests
 ```bash
 python -m pytest -v
 ```
-
----
-
-## Supported Failure Scenarios
-
-1. **`schema_drift`**: Upstream `checkout-api` v2.4.1 renamed `payment_status` to `payment_state`, causing a 42.8% NULL spike in `orders_mart` and an ETL freshness SLA breach.
-2. **`pool_exhaustion`**: Config deploy `rel-2026.12.22-09` reduced `DB_POOL_MAX` from 50 to 5, causing `checkout-api` p99 latency to spike to 4,850 ms and 18.4% HTTP 503 errors.
-3. **`partition_skew`**: Flash sale for merchant `M-9999` flooded Kafka partition 3 (89% of topic traffic), causing 412s ingestion lag and consumer rebalance loops.
-4. **`silent_truncation`**: `currency-normalizer` v1.8.0 introduced an integer truncation bug, dropping recorded revenue by 68% with zero HTTP or pipeline exceptions.

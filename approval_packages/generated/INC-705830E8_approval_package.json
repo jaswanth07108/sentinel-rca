@@ -1,0 +1,78 @@
+{
+  "package_id": "PKG-978FAF4A",
+  "incident_id": "INC-705830E8",
+  "scenario_name": "partition_skew",
+  "approval_status": "PENDING_HUMAN_APPROVAL",
+  "changes_applied": false,
+  "human_approver": null,
+  "approved_at": null,
+  "diagnosis_summary": {
+    "what_went_wrong": "Severe Kafka partition hot-key skew on partition 3 caused etl-worker consumer rebalance loops and 412s ingestion lag.",
+    "where": "kafka-events (topic orders.v2, partition 3) -> etl-worker (pod-3)",
+    "why": "Flash sale campaign for merchant M-9999 (rel-2026.12.22-12) routed 89% of topic traffic to partition 3 using merchant_id as the partition key, exceeding max.poll.interval.ms (300s) on pod-3.",
+    "root_cause_category": "PARTITION_HOT_KEY_SKEW",
+    "overall_confidence": 0.94
+  },
+  "remediation_proposal": {
+    "proposal_id": "PROP-BAC707",
+    "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "checkout-api / kafka-events / etl-worker",
+    "recommended_action": "Salt hot merchant partition key (merchant_id + order_id_hash % N) in producer and tune etl-worker max.poll.records.",
+    "execution_steps": [
+      "Obtain Platform & Data Eng lead sign-off on this Approval Package.",
+      "Deploy producer key-salting for merchant M-9999 across all partitions.",
+      "Tune etl-worker max.poll.records=250 to prevent rebalance loops while draining partition 3 backlog."
+    ],
+    "estimated_risk": "MEDIUM",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Changing partition key relaxes strict per-merchant ordering across partitions.",
+        "mitigation": "Confirmed orders_mart deduplicates by order_id + created_at; per-merchant strict ordering is not required."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "kafka-events",
+        "etl-worker",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "topic:orders.v2 (partition 3)",
+        "orders_mart"
+      ],
+      "customer_or_sla_impact": "412s ingestion delay on M-9999 flash sale orders; partitions 0-2 unaffected.",
+      "expected_recovery_time": "10-15 minutes to drain partition 3 backlog",
+      "change_window_recommendation": "Immediate (canary on 1 producer instance first)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify downstream warehouse-loader merge is idempotent on order_id.",
+        "Confirm consumer group etl-orders has spare CPU/memory on pods 0-2."
+      ],
+      "post_apply_smoke_tests": [
+        "Verify M-9999 messages distribute evenly (~25% per partition) across partitions 0-3.",
+        "Confirm zero consumer group rebalance events for 5 consecutive minutes."
+      ],
+      "success_metrics": [
+        "etl-worker.ingestion_lag_sec drops below 20s across all partitions."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "Duplicate key errors or consumer deserialization failures appear."
+      ],
+      "rollback_steps": [
+        "Revert producer partitioner to merchant_id and scale up partition 3 dedicated consumer."
+      ],
+      "estimated_rollback_rto": "< 5 minutes",
+      "data_consistency_notes": "At-least-once delivery preserved; order_id primary key prevents duplicates."
+    }
+  },
+  "read_only_verified": true,
+  "package_sha256": "88295983cb17fd2c6074c4c16ba97b502979b9995bf2a81fa4bdf2e439d5affb",
+  "created_at": "2026-12-26T05:55:42.437942+00:00"
+}

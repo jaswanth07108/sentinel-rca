@@ -1,0 +1,78 @@
+{
+  "package_id": "PKG-4FD4927D",
+  "incident_id": "INC-03E6F8DD",
+  "scenario_name": "pool_exhaustion",
+  "approval_status": "PENDING_HUMAN_APPROVAL",
+  "changes_applied": false,
+  "human_approver": null,
+  "approved_at": null,
+  "diagnosis_summary": {
+    "what_went_wrong": "Database connection pool exhaustion caused checkout-api p99 latency to spike +4,100% (4,850ms) and HTTP 503 error rate to jump to 18.4%, reducing downstream warehouse throughput by 38%.",
+    "where": "checkout-api (v2.4.0, config deploy rel-2026.12.22-09)",
+    "why": "Deploy rel-2026.12.22-09 reduced DB_POOL_MAX from 50 to 5 and DB_ACQUIRE_TIMEOUT_MS from 3000 to 1500, starving concurrent requests for Postgres connections.",
+    "root_cause_category": "BAD_CONFIG_DEPLOY",
+    "overall_confidence": 0.96
+  },
+  "remediation_proposal": {
+    "proposal_id": "PROP-041445",
+    "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "checkout-api",
+    "recommended_action": "Revert config deploy rel-2026.12.22-09 to restore DB_POOL_MAX=50 and DB_ACQUIRE_TIMEOUT_MS=3000.",
+    "execution_steps": [
+      "Obtain on-call SRE sign-off on this Approval Package.",
+      "Revert rel-2026.12.22-09 config map to DB_POOL_MAX=50, DB_ACQUIRE_TIMEOUT_MS=3000.",
+      "Trigger rolling config reload on checkout-api pods."
+    ],
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Restoring DB_POOL_MAX=50 across all pods increases total Postgres connections.",
+        "mitigation": "Verify Postgres max_connections headroom (current active < 30% of limit) before reload."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "checkout-api",
+        "warehouse-loader",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart"
+      ],
+      "customer_or_sla_impact": "18.4% of live checkout requests failing with HTTP 503; 38% drop in order ingestion.",
+      "expected_recovery_time": "2-4 minutes after human approval",
+      "change_window_recommendation": "Immediate (P1 customer-facing degradation)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Check Postgres pg_stat_activity connection count and max_connections.",
+        "Confirm previous config revision (DB_POOL_MAX=50) diff is clean."
+      ],
+      "post_apply_smoke_tests": [
+        "Execute synthetic POST /v2/orders health probe and verify latency < 200ms.",
+        "Verify pool waiting count drops to 0 in checkout-api logs."
+      ],
+      "success_metrics": [
+        "checkout-api.p99_latency_ms returns to < 200ms.",
+        "checkout-api.error_rate_pct drops below 0.5%."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "Postgres CPU > 85% or connection limit errors appear after increasing DB_POOL_MAX."
+      ],
+      "rollback_steps": [
+        "Step down DB_POOL_MAX to intermediate safe value (e.g., 25) and enable PgBouncer pooling."
+      ],
+      "estimated_rollback_rto": "< 2 minutes",
+      "data_consistency_notes": "Config-only change; no schema or persisted data mutations."
+    }
+  },
+  "read_only_verified": true,
+  "package_sha256": "032f84d2fbc5903d30650703c920905f00d0c7a8e06b78b8e81f34abae872c1f",
+  "created_at": "2026-12-26T05:55:41.726312+00:00"
+}

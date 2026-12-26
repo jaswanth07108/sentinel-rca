@@ -1,5 +1,5 @@
 {
-  "incident_id": "INC-6E05E1A0",
+  "incident_id": "INC-464F017B",
   "scenario_name": "schema_drift",
   "engine_mode": "deterministic",
   "detected_signals": [
@@ -224,7 +224,7 @@
       },
       "observation_summary": "Detected 2 abnormal signal(s). Primary: orders_mart.null_rate_pct spiked to 43.54 (baseline 0.41 +/- 0.09, z=463.8, +10395.1%)",
       "hypothesis_update": "Focus investigation on orders_mart (null_rate_pct) and its upstream dependencies.",
-      "duration_ms": 0.67
+      "duration_ms": 0.7
     },
     {
       "step_number": 2,
@@ -268,31 +268,176 @@
         "sql": "SELECT COUNT(*) AS total_orders, SUM(CASE WHEN payment_status IS NULL THEN 1 ELSE 0 END) AS null_payment_status, ROUND(100.0 * SUM(CASE WHEN payment_status IS NULL THEN 1 ELSE 0 END) / COUNT(*), 2) AS null_pct FROM orders"
       },
       "observation_summary": "Warehouse query returned 1 summary row(s): [{'total_orders': 200, 'null_payment_status': 30, 'null_pct': 15.0}]",
-      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
-      "duration_ms": 71.02
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and Level 2 approval package.",
+      "duration_ms": 52.79
     },
     {
       "step_number": 6,
-      "phase": "diagnose",
-      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "phase": "diagnose_and_stop_at_gate",
+      "thought": "Synthesize What/Where/Why, score confidence, build Level 2 remediation recommendation (risks, impact, validation, rollback), and halt at the Human Approval Gate.",
       "action": null,
       "action_input": null,
-      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.95.",
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.95. STOPPED at Human Approval Gate — 0 changes applied.",
       "hypothesis_update": "Breaking schema drift in OrderEvent payload caused 42.8% NULL values in orders_mart.payment_status and triggered downstream ETL freshness SLA breach (185s > 120s).",
-      "duration_ms": 0.05
+      "duration_ms": 0.07
     }
   ],
   "remediation_proposal": {
-    "proposal_id": "PROP-6DADA4",
+    "proposal_id": "PROP-CE5FBD",
     "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
     "target_system": "checkout-api / etl-worker",
-    "recommended_action": "Roll back checkout-api to v2.4.0 or add dual-field fallback ('payment_status' / 'payment_state') in etl-worker.",
-    "rollback_or_fix_steps": [
-      "Approve rollback of rel-2026.12.22-11 on checkout-api OR deploy hotfix mapping payment_state -> payment_status.",
-      "Backfill NULL payment_status rows in orders_mart from raw Kafka topic orders.v2.",
-      "Enforce CI schema contract checks against schema_registry before deploy."
+    "recommended_action": "Roll back checkout-api to v2.4.0 or deploy a dual-field parser fallback ('payment_status' / 'payment_state') in etl-worker, then backfill affected orders_mart rows.",
+    "execution_steps": [
+      "Obtain SRE & Payments lead sign-off on this Approval Package.",
+      "Roll back checkout-api deploy rel-2026.12.22-11 to v2.4.0 (or deploy etl-worker dual-key hotfix).",
+      "Run idempotent backfill for orders_mart rows ingested after 10:42 UTC from Kafka topic orders.v2.",
+      "Enable CI schema contract gating against schema_registry."
     ],
-    "estimated_risk": "LOW (read-only proposal; rollback restores v2.4.0 contract)"
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "LOW",
+        "description": "Rolling restart of checkout-api may cause brief (<5s) connection resets on in-flight requests.",
+        "mitigation": "Use graceful pod draining with PodDisruptionBudget minAvailable=80%."
+      },
+      {
+        "risk_id": "RISK-02",
+        "severity": "MEDIUM",
+        "description": "Downstream consumers expecting 'payment_state' (if any were updated) could break on rollback.",
+        "mitigation": "Verify zero consumers depend on 'payment_state' via schema_registry before rollback, or prefer dual-field emission."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "checkout-api",
+        "etl-worker",
+        "warehouse-loader"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart",
+        "topic:orders.v2"
+      ],
+      "customer_or_sla_impact": "Analytics freshness SLA breached (185s > 120s); 42.8% of recent order analytics lack payment_status.",
+      "expected_recovery_time": "5-10 minutes after human approval (plus ~15 min backfill)",
+      "change_window_recommendation": "Immediate (rolling deployment, zero scheduled downtime)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify checkout-api:v2.4.0 container image digest exists in artifact registry.",
+        "Confirm schema_registry contract for orders.v2 expects 'payment_status' (non-null)."
+      ],
+      "post_apply_smoke_tests": [
+        "Inspect 100 newly emitted OrderEvents in staging/canary for 'payment_status' presence.",
+        "Run read-only SQL check: SELECT COUNT(*) FROM orders WHERE payment_status IS NULL AND created_at > :fix_ts."
+      ],
+      "success_metrics": [
+        "orders_mart.null_rate_pct returns to < 1.0% within 5 minutes.",
+        "etl-worker.ingestion_lag_sec drops below 15s (SLA < 120s)."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "checkout-api HTTP 5xx error rate exceeds 1.0% after rollback/hotfix.",
+        "etl-worker SchemaValidationWarning persists after 3 minutes."
+      ],
+      "rollback_steps": [
+        "Re-pin checkout-api deployment to previous stable digest or switch to dual-field emitter.",
+        "Pause warehouse-loader scheduled merge until etl-worker parser is aligned."
+      ],
+      "estimated_rollback_rto": "< 3 minutes",
+      "data_consistency_notes": "Kafka topic orders.v2 retains raw events for 7 days; no data is permanently lost."
+    }
+  },
+  "approval_package": {
+    "package_id": "PKG-80D0954D",
+    "incident_id": "INC-464F017B",
+    "scenario_name": "schema_drift",
+    "approval_status": "PENDING_HUMAN_APPROVAL",
+    "changes_applied": false,
+    "human_approver": null,
+    "approved_at": null,
+    "diagnosis_summary": {
+      "what_went_wrong": "Breaking schema drift in OrderEvent payload caused 42.8% NULL values in orders_mart.payment_status and triggered downstream ETL freshness SLA breach (185s > 120s).",
+      "where": "checkout-api (v2.4.1, deploy rel-2026.12.22-11) -> etl-worker -> orders_mart.payment_status",
+      "why": "Deploy rel-2026.12.22-11 renamed 'payment_status' to 'payment_state' in checkout-api without updating schema_registry or etl-worker's parser, causing etl-worker to default missing keys to NULL.",
+      "root_cause_category": "UPSTREAM_SCHEMA_DRIFT",
+      "overall_confidence": 0.95
+    },
+    "remediation_proposal": {
+      "proposal_id": "PROP-CE5FBD",
+      "requires_human_approval": true,
+      "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+      "changes_applied": false,
+      "target_system": "checkout-api / etl-worker",
+      "recommended_action": "Roll back checkout-api to v2.4.0 or deploy a dual-field parser fallback ('payment_status' / 'payment_state') in etl-worker, then backfill affected orders_mart rows.",
+      "execution_steps": [
+        "Obtain SRE & Payments lead sign-off on this Approval Package.",
+        "Roll back checkout-api deploy rel-2026.12.22-11 to v2.4.0 (or deploy etl-worker dual-key hotfix).",
+        "Run idempotent backfill for orders_mart rows ingested after 10:42 UTC from Kafka topic orders.v2.",
+        "Enable CI schema contract gating against schema_registry."
+      ],
+      "estimated_risk": "LOW",
+      "risks": [
+        {
+          "risk_id": "RISK-01",
+          "severity": "LOW",
+          "description": "Rolling restart of checkout-api may cause brief (<5s) connection resets on in-flight requests.",
+          "mitigation": "Use graceful pod draining with PodDisruptionBudget minAvailable=80%."
+        },
+        {
+          "risk_id": "RISK-02",
+          "severity": "MEDIUM",
+          "description": "Downstream consumers expecting 'payment_state' (if any were updated) could break on rollback.",
+          "mitigation": "Verify zero consumers depend on 'payment_state' via schema_registry before rollback, or prefer dual-field emission."
+        }
+      ],
+      "impact": {
+        "affected_services": [
+          "checkout-api",
+          "etl-worker",
+          "warehouse-loader"
+        ],
+        "affected_tables_or_topics": [
+          "orders_mart",
+          "topic:orders.v2"
+        ],
+        "customer_or_sla_impact": "Analytics freshness SLA breached (185s > 120s); 42.8% of recent order analytics lack payment_status.",
+        "expected_recovery_time": "5-10 minutes after human approval (plus ~15 min backfill)",
+        "change_window_recommendation": "Immediate (rolling deployment, zero scheduled downtime)"
+      },
+      "validation_approach": {
+        "pre_apply_checks": [
+          "Verify checkout-api:v2.4.0 container image digest exists in artifact registry.",
+          "Confirm schema_registry contract for orders.v2 expects 'payment_status' (non-null)."
+        ],
+        "post_apply_smoke_tests": [
+          "Inspect 100 newly emitted OrderEvents in staging/canary for 'payment_status' presence.",
+          "Run read-only SQL check: SELECT COUNT(*) FROM orders WHERE payment_status IS NULL AND created_at > :fix_ts."
+        ],
+        "success_metrics": [
+          "orders_mart.null_rate_pct returns to < 1.0% within 5 minutes.",
+          "etl-worker.ingestion_lag_sec drops below 15s (SLA < 120s)."
+        ]
+      },
+      "rollback_considerations": {
+        "rollback_triggers": [
+          "checkout-api HTTP 5xx error rate exceeds 1.0% after rollback/hotfix.",
+          "etl-worker SchemaValidationWarning persists after 3 minutes."
+        ],
+        "rollback_steps": [
+          "Re-pin checkout-api deployment to previous stable digest or switch to dual-field emitter.",
+          "Pause warehouse-loader scheduled merge until etl-worker parser is aligned."
+        ],
+        "estimated_rollback_rto": "< 3 minutes",
+        "data_consistency_notes": "Kafka topic orders.v2 retains raw events for 7 days; no data is permanently lost."
+      }
+    },
+    "read_only_verified": true,
+    "package_sha256": "4b7039fbe295685a3c449e0e4a2f437e0d0bbbe41fd75db81f85ad37d2e6dfc5",
+    "created_at": "2026-12-26T05:55:41.057395+00:00"
   },
   "read_only_audit_summary": {
     "strict_read_only": true,
@@ -301,7 +446,7 @@
     "blocked_mutation_attempts": 0,
     "audit_entries": [
       {
-        "timestamp": "2026-12-22T06:10:44.763808+00:00",
+        "timestamp": "2026-12-26T05:55:41.003515+00:00",
         "tool_name": "read_metrics",
         "parameters": {
           "service": null,
@@ -313,7 +458,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:44.764510+00:00",
+        "timestamp": "2026-12-26T05:55:41.004234+00:00",
         "tool_name": "get_lineage",
         "parameters": {},
         "allowed": true,
@@ -321,7 +466,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:44.764553+00:00",
+        "timestamp": "2026-12-26T05:55:41.004276+00:00",
         "tool_name": "query_logs",
         "parameters": {
           "service": null,
@@ -332,7 +477,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:44.764583+00:00",
+        "timestamp": "2026-12-26T05:55:41.004306+00:00",
         "tool_name": "get_recent_deploys",
         "parameters": {
           "service": null
@@ -342,7 +487,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:44.764609+00:00",
+        "timestamp": "2026-12-26T05:55:41.004332+00:00",
         "tool_name": "inspect_schema",
         "parameters": {
           "table_name": "orders"
@@ -352,7 +497,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:44.834344+00:00",
+        "timestamp": "2026-12-26T05:55:41.055073+00:00",
         "tool_name": "query_warehouse_sql",
         "parameters": {
           "sql": "SELECT COUNT(*) AS total_orders, SUM(CASE WHEN payment_status IS NULL THEN 1 ELSE 0 END) AS null_payment_status, ROUND(100.0 * SUM(CASE WHEN payment_status IS NULL THEN 1 ELSE 0 END) / COUNT(*), 2) AS null_pct FROM orders"
@@ -363,5 +508,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-22T06:10:44.835759+00:00"
+  "generated_at": "2026-12-26T05:55:41.057280+00:00"
 }

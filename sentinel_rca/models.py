@@ -1,4 +1,4 @@
-"""Core data models for SentinelRCA detection, investigation, guardrails, and diagnosis."""
+"""Core data models for SentinelRCA Level 1 (Detection & RCA) and Level 2 (Remediation & Approval Gate)."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class EvidenceItem(BaseModel):
     """A single piece of read-only supporting evidence gathered during investigation."""
 
     evidence_id: str
-    source: str  # e.g. "metrics", "logs", "warehouse_sql", "deploy_history", "lineage", "schema_registry"
+    source: str
     query_or_tool: str
     summary: str
     raw_snippet: Any
@@ -47,7 +47,7 @@ class ReasoningStep(BaseModel):
     """One step in the agent's ReAct / hypothesis-driven reasoning trace."""
 
     step_number: int
-    phase: str  # "observe", "detect", "hypothesize", "investigate", "verify", "diagnose"
+    phase: str
     thought: str
     action: Optional[str] = None
     action_input: Optional[Dict[str, Any]] = None
@@ -67,15 +67,74 @@ class ConfidenceBreakdown(BaseModel):
     rationale: str
 
 
+class RiskItem(BaseModel):
+    """A specific operational or data risk associated with the remediation."""
+
+    risk_id: str
+    severity: str  # "LOW", "MEDIUM", "HIGH"
+    description: str
+    mitigation: str
+
+
+class ImpactAssessment(BaseModel):
+    """Blast radius and business/technical impact of the incident and proposed fix."""
+
+    affected_services: List[str]
+    affected_tables_or_topics: List[str]
+    customer_or_sla_impact: str
+    expected_recovery_time: str
+    change_window_recommendation: str
+
+
+class ValidationApproach(BaseModel):
+    """Pre-apply and post-apply validation checks to verify the remediation safely."""
+
+    pre_apply_checks: List[str]
+    post_apply_smoke_tests: List[str]
+    success_metrics: List[str]
+
+
+class RollbackConsiderations(BaseModel):
+    """Explicit rollback triggers, procedure, and recovery time objective."""
+
+    rollback_triggers: List[str]
+    rollback_steps: List[str]
+    estimated_rollback_rto: str
+    data_consistency_notes: str
+
+
 class RemediationProposal(BaseModel):
-    """Read-only advisory remediation proposal requiring human approval."""
+    """Level 2 advisory remediation recommendation — never auto-applied."""
 
     proposal_id: str
     requires_human_approval: bool = True
+    approval_gate_status: str = "STOPPED_AT_HUMAN_APPROVAL_GATE"
+    changes_applied: bool = False
     target_system: str
     recommended_action: str
-    rollback_or_fix_steps: List[str]
+    execution_steps: List[str]
     estimated_risk: str
+    risks: List[RiskItem]
+    impact: ImpactAssessment
+    validation_approach: ValidationApproach
+    rollback_considerations: RollbackConsiderations
+
+
+class ApprovalPackage(BaseModel):
+    """Formal, SHA-256 signed Level 2 Approval Package for human sign-off."""
+
+    package_id: str
+    incident_id: str
+    scenario_name: str
+    approval_status: str = "PENDING_HUMAN_APPROVAL"
+    changes_applied: bool = False
+    human_approver: Optional[str] = None
+    approved_at: Optional[str] = None
+    diagnosis_summary: Dict[str, Any]
+    remediation_proposal: RemediationProposal
+    read_only_verified: bool = True
+    package_sha256: str
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class AuditEntry(BaseModel):
@@ -90,11 +149,11 @@ class AuditEntry(BaseModel):
 
 
 class DiagnosisReport(BaseModel):
-    """Final structured Root Cause Diagnosis produced by SentinelRCA."""
+    """Final structured Level 1 + Level 2 Report produced by SentinelRCA."""
 
     incident_id: str
     scenario_name: str
-    engine_mode: str  # "gemini" or "deterministic"
+    engine_mode: str
     detected_signals: List[AbnormalSignal]
     what_went_wrong: str
     where: str
@@ -104,5 +163,6 @@ class DiagnosisReport(BaseModel):
     supporting_evidence: List[EvidenceItem]
     reasoning_trace: List[ReasoningStep]
     remediation_proposal: RemediationProposal
+    approval_package: Optional[ApprovalPackage] = None
     read_only_audit_summary: Dict[str, Any]
     generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())

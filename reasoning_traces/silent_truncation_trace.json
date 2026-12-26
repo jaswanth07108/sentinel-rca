@@ -1,5 +1,5 @@
 {
-  "incident_id": "INC-41E9BD65",
+  "incident_id": "INC-83A6F113",
   "scenario_name": "silent_truncation",
   "engine_mode": "deterministic",
   "detected_signals": [
@@ -27,7 +27,7 @@
     "hypothesis_elimination": 0.9,
     "evidence_specificity": 0.94,
     "overall_confidence": 0.93,
-    "rationale": "Revenue metric dropped 68% right after currency-normalizer v1.8.0 deploy; warehouse SQL shows post_deploy avg_amount_usd dropped from ~$55 to ~$17 while row count stayed normal."
+    "rationale": "Revenue metric dropped 68% right after currency-normalizer v1.8.0 deploy; warehouse SQL shows post_deploy avg_amount_usd dropped from ~$54 to ~$18 while row count stayed normal."
   },
   "supporting_evidence": [
     {
@@ -187,7 +187,7 @@
       },
       "observation_summary": "Detected 1 abnormal signal(s). Primary: orders_mart.revenue_per_min_usd dropped to 13460.08 (baseline 41814.55 +/- 914.90, z=-31.0, -67.8%)",
       "hypothesis_update": "Focus investigation on orders_mart (revenue_per_min_usd) and its upstream dependencies.",
-      "duration_ms": 0.86
+      "duration_ms": 1.44
     },
     {
       "step_number": 2,
@@ -197,7 +197,7 @@
       "action_input": {},
       "observation_summary": "Upstream lineage chain: checkout-api -> currency-normalizer -> kafka-events -> etl-worker -> warehouse-loader -> orders_mart",
       "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
-      "duration_ms": 0.06
+      "duration_ms": 0.08
     },
     {
       "step_number": 3,
@@ -210,7 +210,7 @@
       },
       "observation_summary": "Found 1 relevant log event(s) across ['currency-normalizer'].",
       "hypothesis_update": "Correlate log signatures with recent deployments and warehouse data.",
-      "duration_ms": 0.02
+      "duration_ms": 0.04
     },
     {
       "step_number": 4,
@@ -220,7 +220,7 @@
       "action_input": {},
       "observation_summary": "Latest deploy rel-2026.12.22-14 on currency-normalizer (v1.8.0) at 2026-12-22T10:43:00+00:00: Optimize USD conversion with integer cents fast-path",
       "hypothesis_update": "Evaluate whether rel-2026.12.22-14 caused the observed revenue_per_min_usd anomaly.",
-      "duration_ms": 0.02
+      "duration_ms": 0.04
     },
     {
       "step_number": 5,
@@ -231,31 +231,154 @@
         "sql": "SELECT CASE WHEN rowid > 140 THEN 'post_deploy' ELSE 'baseline' END AS time_window, COUNT(*) AS rows, ROUND(AVG(amount_usd), 2) AS avg_amount_usd, ROUND(SUM(amount_usd), 2) AS total_amount_usd FROM orders GROUP BY time_window"
       },
       "observation_summary": "Warehouse query returned 2 summary row(s): [{'time_window': 'baseline', 'rows': 140, 'avg_amount_usd': 54.03, 'total_amount_usd': 7564.78}, {'time_window': 'post_deploy', 'rows': 60, 'avg_amount_usd': 18.18, 'total_amount_usd': 1091.0}]",
-      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
-      "duration_ms": 70.74
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and Level 2 approval package.",
+      "duration_ms": 59.93
     },
     {
       "step_number": 6,
-      "phase": "diagnose",
-      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "phase": "diagnose_and_stop_at_gate",
+      "thought": "Synthesize What/Where/Why, score confidence, build Level 2 remediation recommendation (risks, impact, validation, rollback), and halt at the Human Approval Gate.",
       "action": null,
       "action_input": null,
-      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.93.",
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.93. STOPPED at Human Approval Gate — 0 changes applied.",
       "hypothesis_update": "Silent data quality regression: recorded revenue_per_min_usd dropped 68% ($42k -> $13.4k) with zero HTTP or pipeline exceptions.",
-      "duration_ms": 0.05
+      "duration_ms": 0.06
     }
   ],
   "remediation_proposal": {
-    "proposal_id": "PROP-A53351",
+    "proposal_id": "PROP-0B3459",
     "requires_human_approval": true,
-    "target_system": "currency-normalizer",
-    "recommended_action": "Roll back currency-normalizer to v1.7.x and recompute affected orders_mart partitions.",
-    "rollback_or_fix_steps": [
-      "Approve rollback of rel-2026.12.22-14 on currency-normalizer.",
-      "Replay OrderEvents from checkout-api / Kafka for the affected window.",
-      "Add automated revenue-distribution anomaly assertion in warehouse-loader."
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "currency-normalizer / orders_mart",
+    "recommended_action": "Roll back currency-normalizer to v1.7.x and replay OrderEvents from the 10:43 UTC window to restore accurate amount_usd values.",
+    "execution_steps": [
+      "Obtain Payments & Analytics lead sign-off on this Approval Package.",
+      "Roll back currency-normalizer deploy rel-2026.12.22-14 to v1.7.x.",
+      "Replay raw OrderEvents from checkout-api / Kafka for orders after 10:43 UTC into staging, verify totals, then merge."
     ],
-    "estimated_risk": "LOW (safe rollback + idempotent replay)"
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Financial dashboards will reflect corrected +68% revenue jump once replay completes.",
+        "mitigation": "Annotate BI dashboards with incident window and notify finance stakeholders prior to backfill."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "currency-normalizer",
+        "warehouse-loader",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart.amount_usd"
+      ],
+      "customer_or_sla_impact": "Zero checkout failures, but financial reporting understates revenue by ~68% since 10:43 UTC.",
+      "expected_recovery_time": "15-20 minutes (rollback + idempotent replay)",
+      "change_window_recommendation": "Immediate rollback; schedule backfill verification with Analytics"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify currency-normalizer:v1.7.x unit tests pass for decimal cent conversion.",
+        "Confirm raw un-truncated amounts exist in upstream checkout-api event log."
+      ],
+      "post_apply_smoke_tests": [
+        "Compare replayed order amounts against checkout-api source-of-truth for 50 sample orders.",
+        "Run read-only SQL check confirming post_fix AVG(amount_usd) returns to ~$54 baseline."
+      ],
+      "success_metrics": [
+        "orders_mart.revenue_per_min_usd returns to $40k-$44k/min baseline."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "currency-normalizer v1.7.x exhibits elevated CPU or serialization errors."
+      ],
+      "rollback_steps": [
+        "Pause warehouse-loader writes for orders_mart until patched v1.8.1 is verified."
+      ],
+      "estimated_rollback_rto": "< 5 minutes",
+      "data_consistency_notes": "Backfill must run into a staging table and reconcile sum(amount_usd) before swapping."
+    }
+  },
+  "approval_package": {
+    "package_id": "PKG-A1E0D0A1",
+    "incident_id": "INC-83A6F113",
+    "scenario_name": "silent_truncation",
+    "approval_status": "PENDING_HUMAN_APPROVAL",
+    "changes_applied": false,
+    "human_approver": null,
+    "approved_at": null,
+    "diagnosis_summary": {
+      "what_went_wrong": "Silent data quality regression: recorded revenue_per_min_usd dropped 68% ($42k -> $13.4k) with zero HTTP or pipeline exceptions.",
+      "where": "currency-normalizer (v1.8.0, deploy rel-2026.12.22-14) -> orders_mart.amount_usd",
+      "why": "Deploy rel-2026.12.22-14 replaced round(amount_usd, 2) with integer truncation int(amount_cents / 100) and introduced a 0.32x scaling/truncation defect, silently corrupting amount_usd without raising runtime errors.",
+      "root_cause_category": "SILENT_DATA_CORRUPTION",
+      "overall_confidence": 0.93
+    },
+    "remediation_proposal": {
+      "proposal_id": "PROP-0B3459",
+      "requires_human_approval": true,
+      "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+      "changes_applied": false,
+      "target_system": "currency-normalizer / orders_mart",
+      "recommended_action": "Roll back currency-normalizer to v1.7.x and replay OrderEvents from the 10:43 UTC window to restore accurate amount_usd values.",
+      "execution_steps": [
+        "Obtain Payments & Analytics lead sign-off on this Approval Package.",
+        "Roll back currency-normalizer deploy rel-2026.12.22-14 to v1.7.x.",
+        "Replay raw OrderEvents from checkout-api / Kafka for orders after 10:43 UTC into staging, verify totals, then merge."
+      ],
+      "estimated_risk": "LOW",
+      "risks": [
+        {
+          "risk_id": "RISK-01",
+          "severity": "MEDIUM",
+          "description": "Financial dashboards will reflect corrected +68% revenue jump once replay completes.",
+          "mitigation": "Annotate BI dashboards with incident window and notify finance stakeholders prior to backfill."
+        }
+      ],
+      "impact": {
+        "affected_services": [
+          "currency-normalizer",
+          "warehouse-loader",
+          "orders_mart"
+        ],
+        "affected_tables_or_topics": [
+          "orders_mart.amount_usd"
+        ],
+        "customer_or_sla_impact": "Zero checkout failures, but financial reporting understates revenue by ~68% since 10:43 UTC.",
+        "expected_recovery_time": "15-20 minutes (rollback + idempotent replay)",
+        "change_window_recommendation": "Immediate rollback; schedule backfill verification with Analytics"
+      },
+      "validation_approach": {
+        "pre_apply_checks": [
+          "Verify currency-normalizer:v1.7.x unit tests pass for decimal cent conversion.",
+          "Confirm raw un-truncated amounts exist in upstream checkout-api event log."
+        ],
+        "post_apply_smoke_tests": [
+          "Compare replayed order amounts against checkout-api source-of-truth for 50 sample orders.",
+          "Run read-only SQL check confirming post_fix AVG(amount_usd) returns to ~$54 baseline."
+        ],
+        "success_metrics": [
+          "orders_mart.revenue_per_min_usd returns to $40k-$44k/min baseline."
+        ]
+      },
+      "rollback_considerations": {
+        "rollback_triggers": [
+          "currency-normalizer v1.7.x exhibits elevated CPU or serialization errors."
+        ],
+        "rollback_steps": [
+          "Pause warehouse-loader writes for orders_mart until patched v1.8.1 is verified."
+        ],
+        "estimated_rollback_rto": "< 5 minutes",
+        "data_consistency_notes": "Backfill must run into a staging table and reconcile sum(amount_usd) before swapping."
+      }
+    },
+    "read_only_verified": true,
+    "package_sha256": "e51fcce4610ce52eab62669bfec7e2bc982c4514544bb797edd7fcf7b0352f6f",
+    "created_at": "2026-12-26T05:55:43.114294+00:00"
   },
   "read_only_audit_summary": {
     "strict_read_only": true,
@@ -264,7 +387,7 @@
     "blocked_mutation_attempts": 0,
     "audit_entries": [
       {
-        "timestamp": "2026-12-22T06:10:47.157412+00:00",
+        "timestamp": "2026-12-26T05:55:43.052419+00:00",
         "tool_name": "read_metrics",
         "parameters": {
           "service": null,
@@ -276,7 +399,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:47.158317+00:00",
+        "timestamp": "2026-12-26T05:55:43.053912+00:00",
         "tool_name": "get_lineage",
         "parameters": {},
         "allowed": true,
@@ -284,7 +407,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:47.158382+00:00",
+        "timestamp": "2026-12-26T05:55:43.053998+00:00",
         "tool_name": "query_logs",
         "parameters": {
           "service": null,
@@ -295,7 +418,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:47.158418+00:00",
+        "timestamp": "2026-12-26T05:55:43.054055+00:00",
         "tool_name": "get_recent_deploys",
         "parameters": {
           "service": null
@@ -305,7 +428,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:47.158446+00:00",
+        "timestamp": "2026-12-26T05:55:43.054107+00:00",
         "tool_name": "inspect_schema",
         "parameters": {
           "table_name": "orders"
@@ -315,7 +438,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:47.227484+00:00",
+        "timestamp": "2026-12-26T05:55:43.112746+00:00",
         "tool_name": "query_warehouse_sql",
         "parameters": {
           "sql": "SELECT CASE WHEN rowid > 140 THEN 'post_deploy' ELSE 'baseline' END AS time_window, COUNT(*) AS rows, ROUND(AVG(amount_usd), 2) AS avg_amount_usd, ROUND(SUM(amount_usd), 2) AS total_amount_usd FROM orders GROUP BY time_window"
@@ -326,5 +449,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-22T06:10:47.229351+00:00"
+  "generated_at": "2026-12-26T05:55:43.114185+00:00"
 }

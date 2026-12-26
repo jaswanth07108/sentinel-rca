@@ -1,52 +1,37 @@
-# SentinelRCA — System Design Document
+# SentinelRCA — System Design Document (Level 1 + Level 2)
 
-## 1. Problem Statement & Goals
-Modern data platforms fail across interconnected layers (microservices, message buses, ETL workers, and analytical warehouses). When an abnormal signal fires, engineers must correlate metrics, logs, lineage, recent deployments, and warehouse data without accidentally mutating production systems.
-
-**SentinelRCA** automates this investigation end-to-end while guaranteeing **zero write side effects**:
-- **Observe & Detect:** Continuously scan metric streams against rolling baselines (`z_score`, `% change`).
-- **Investigate:** Traverse upstream lineage, inspect logs, diff recent deployments, and run read-only SQL queries.
-- **Diagnose:** Output **What** went wrong, **Where**, **Why**, a calibrated **Confidence Score**, and **Supporting Evidence**.
-- **Strictly Read-Only:** Enforce read-only access at the policy, AST, and database-driver layers.
+## 1. Problem Statement & Safety Requirements
+Modern data platforms fail across interconnected microservices, message buses, ETL workers, and analytical warehouses. SentinelRCA automates both:
+1. **Level 1 — Detection & Root Cause Diagnosis:** Observe abnormal signals, investigate across telemetry, and diagnose **What, Where, and Why** with a calibrated **Confidence Score** and **Supporting Evidence**.
+2. **Level 2 — Remediation Recommendation & Approval Gate:** Emit an actionable remediation plan detailing **Risks**, **Impact**, **Validation Approach**, and **Rollback Considerations**, package it with a **SHA-256 integrity digest**, and **stop at the Human Approval Gate** with **0 changes applied**.
 
 ---
 
-## 2. High-Level Architecture
+## 2. End-to-End Architecture
 
 ```mermaid
 flowchart LR
     P["Live Data Platform\n(Metrics, Logs, Lineage, Deploys, SQLite Warehouse)"]
     D["AnomalyDetector\n(Rolling Z-Score & % Delta)"]
-    A["SentinelRCAAgent\n(Observe -> Hypothesize -> Investigate -> Diagnose)"]
-    G["ReadOnlyGuard\n(Tool Allowlist + sqlglot AST + Audit Log)"]
-    T["ReadOnlyToolRegistry\n(SQLite mode=ro + PRAGMA query_only)"]
-    R["DiagnosisReport\n(What/Where/Why + Confidence + Evidence + Approval Proposal)"]
+    A["SentinelRCAAgent\n(Level 1: Observe -> Investigate -> Diagnose)"]
+    G["ReadOnlyGuard\n(Allowlist + sqlglot AST + mode=ro)"]
+    L2["Level 2: Remediation & ApprovalGate\n(Risks, Impact, Validation, Rollback, SHA-256)"]
+    H["HUMAN APPROVAL GATE\n(HARD STOP - 0 Changes Applied)"]
 
     P --> D --> A
-    A --> G --> T --> P
-    A --> R
+    A --> G --> P
+    A --> L2 --> H
 ```
 
 ---
 
-## 3. Five-Phase Agentic Workflow
-
-1. **Observe & Detect (`observe_and_detect`)**: `AnomalyDetector` compares the recent 10-minute window against the 40-minute baseline using z-score (`|z| >= 3.0`) and percentage change (`>= 25%`).
-2. **Lineage Mapping (`hypothesize`)**: `get_lineage()` traverses upstream edges from the anomalous service to bound the candidate blast radius.
-3. **Multi-Source Investigation (`investigate`)**:
-   - `query_logs()` extracts `WARN`/`ERROR` and version-change events.
-   - `get_recent_deploys()` retrieves recent code/config diffs preceding the anomaly onset.
-4. **Warehouse Verification (`verify`)**: `inspect_schema()` + `query_warehouse_sql()` confirm the anomaly in persisted analytical tables (e.g., NULL rates, partition skew, revenue drop) and eliminate competing hypotheses.
-5. **Diagnosis & Confidence Scoring (`diagnose`)**: Synthesizes the causal chain (optionally refined by Gemini 2.5 Flash when `GEMINI_API_KEY` is set) and computes a 4-factor confidence score:
-   - **Temporal Correlation** (did the candidate deploy/event precede the signal?)
-   - **Cross-Signal Corroboration** (do metrics, logs, deploys, and SQL agree?)
-   - **Hypothesis Elimination** (were unrelated services/partitions ruled out?)
-   - **Evidence Specificity** (exact column, config key, or partition identified?)
+## 3. Three-Layer Read-Only Enforcement
+1. **Layer 1 — Tool Allowlist (`ReadOnlyGuard.validate_tool`)**: Only the 6 approved read-only tools in `approval_packages/read_only_policy.json` can execute.
+2. **Layer 2 — SQL AST Validation (`sqlglot`)**: Every SQL string is parsed into a SQLite AST. Multi-statements, DML, DDL, `PRAGMA`, and `ATTACH` raise `ReadOnlyViolationError`.
+3. **Layer 3 — Driver/OS Enforcement**: SQLite connections open with `?mode=ro` URI mode and `PRAGMA query_only = ON;`.
 
 ---
 
-## 4. Three-Layer Read-Only Enforcement
-
-1. **Layer 1 — Tool Allowlist (`ReadOnlyGuard.validate_tool`)**: Only the 6 approved read-only tools in `approval_packages/read_only_policy.json` can execute. Any write/remediation tool is blocked and logged.
-2. **Layer 2 — SQL AST Validation (`sqlglot`)**: Every SQL string is parsed into a SQLite AST. Multi-statements, `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `ATTACH`, `DETACH`, `PRAGMA`, and non-`SELECT` statements raise `ReadOnlyViolationError`.
-3. **Layer 3 — Driver/OS Enforcement**: SQLite connections open with `?mode=ro` URI mode and execute `PRAGMA query_only = ON;` before any query runs.
+## 4. Level 2 Human Approval Gate
+- `ApprovalGate.build_approval_package(report)` generates a canonical **SHA-256** digest over the diagnosis and remediation proposal (`approval_status = "PENDING_HUMAN_APPROVAL"`, `changes_applied = False`).
+- `ApprovalGate.attempt_apply(package)` raises `ApprovalGateBlockedError`, proving the agent cannot bypass human sign-off.

@@ -1,0 +1,88 @@
+{
+  "package_id": "PKG-80D0954D",
+  "incident_id": "INC-464F017B",
+  "scenario_name": "schema_drift",
+  "approval_status": "PENDING_HUMAN_APPROVAL",
+  "changes_applied": false,
+  "human_approver": null,
+  "approved_at": null,
+  "diagnosis_summary": {
+    "what_went_wrong": "Breaking schema drift in OrderEvent payload caused 42.8% NULL values in orders_mart.payment_status and triggered downstream ETL freshness SLA breach (185s > 120s).",
+    "where": "checkout-api (v2.4.1, deploy rel-2026.12.22-11) -> etl-worker -> orders_mart.payment_status",
+    "why": "Deploy rel-2026.12.22-11 renamed 'payment_status' to 'payment_state' in checkout-api without updating schema_registry or etl-worker's parser, causing etl-worker to default missing keys to NULL.",
+    "root_cause_category": "UPSTREAM_SCHEMA_DRIFT",
+    "overall_confidence": 0.95
+  },
+  "remediation_proposal": {
+    "proposal_id": "PROP-CE5FBD",
+    "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "checkout-api / etl-worker",
+    "recommended_action": "Roll back checkout-api to v2.4.0 or deploy a dual-field parser fallback ('payment_status' / 'payment_state') in etl-worker, then backfill affected orders_mart rows.",
+    "execution_steps": [
+      "Obtain SRE & Payments lead sign-off on this Approval Package.",
+      "Roll back checkout-api deploy rel-2026.12.22-11 to v2.4.0 (or deploy etl-worker dual-key hotfix).",
+      "Run idempotent backfill for orders_mart rows ingested after 10:42 UTC from Kafka topic orders.v2.",
+      "Enable CI schema contract gating against schema_registry."
+    ],
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "LOW",
+        "description": "Rolling restart of checkout-api may cause brief (<5s) connection resets on in-flight requests.",
+        "mitigation": "Use graceful pod draining with PodDisruptionBudget minAvailable=80%."
+      },
+      {
+        "risk_id": "RISK-02",
+        "severity": "MEDIUM",
+        "description": "Downstream consumers expecting 'payment_state' (if any were updated) could break on rollback.",
+        "mitigation": "Verify zero consumers depend on 'payment_state' via schema_registry before rollback, or prefer dual-field emission."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "checkout-api",
+        "etl-worker",
+        "warehouse-loader"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart",
+        "topic:orders.v2"
+      ],
+      "customer_or_sla_impact": "Analytics freshness SLA breached (185s > 120s); 42.8% of recent order analytics lack payment_status.",
+      "expected_recovery_time": "5-10 minutes after human approval (plus ~15 min backfill)",
+      "change_window_recommendation": "Immediate (rolling deployment, zero scheduled downtime)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify checkout-api:v2.4.0 container image digest exists in artifact registry.",
+        "Confirm schema_registry contract for orders.v2 expects 'payment_status' (non-null)."
+      ],
+      "post_apply_smoke_tests": [
+        "Inspect 100 newly emitted OrderEvents in staging/canary for 'payment_status' presence.",
+        "Run read-only SQL check: SELECT COUNT(*) FROM orders WHERE payment_status IS NULL AND created_at > :fix_ts."
+      ],
+      "success_metrics": [
+        "orders_mart.null_rate_pct returns to < 1.0% within 5 minutes.",
+        "etl-worker.ingestion_lag_sec drops below 15s (SLA < 120s)."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "checkout-api HTTP 5xx error rate exceeds 1.0% after rollback/hotfix.",
+        "etl-worker SchemaValidationWarning persists after 3 minutes."
+      ],
+      "rollback_steps": [
+        "Re-pin checkout-api deployment to previous stable digest or switch to dual-field emitter.",
+        "Pause warehouse-loader scheduled merge until etl-worker parser is aligned."
+      ],
+      "estimated_rollback_rto": "< 3 minutes",
+      "data_consistency_notes": "Kafka topic orders.v2 retains raw events for 7 days; no data is permanently lost."
+    }
+  },
+  "read_only_verified": true,
+  "package_sha256": "4b7039fbe295685a3c449e0e4a2f437e0d0bbbe41fd75db81f85ad37d2e6dfc5",
+  "created_at": "2026-12-26T05:55:41.057395+00:00"
+}

@@ -3,21 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SentinelRCA — Level 1 Presentation</title>
+  <title>SentinelRCA — Final Stage (Level 1 + Level 2) Presentation</title>
   <style>
-    :root { --bg: #070b16; --card: #11182c; --accent: #38bdf8; --green: #34d399; --text: #f1f5f9; --muted: #94a3b8; }
+    :root { --bg: #070b16; --card: #11182c; --accent: #38bdf8; --green: #34d399; --amber: #fbbf24; --text: #f1f5f9; --muted: #94a3b8; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); overflow: hidden; }
     .deck { width: 100vw; height: 100vh; position: relative; }
-    .slide { position: absolute; inset: 0; padding: 64px 80px; display: none; flex-direction: column; justify-content: center; }
+    .slide { position: absolute; inset: 0; padding: 56px 76px; display: none; flex-direction: column; justify-content: center; }
     .slide.active { display: flex; }
-    h1 { font-size: 3rem; margin: 0 0 16px; color: var(--accent); }
-    h2 { font-size: 2.1rem; margin: 0 0 24px; color: var(--accent); }
-    p, li { font-size: 1.25rem; line-height: 1.65; color: #dbe4f3; }
-    .subtitle { font-size: 1.4rem; color: var(--muted); max-width: 820px; }
-    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; margin-top: 20px; }
-    .box { background: var(--card); border: 1px solid #24304f; border-radius: 14px; padding: 24px; }
-    .box h3 { margin: 0 0 10px; color: var(--green); font-size: 1.2rem; }
+    h1 { font-size: 2.9rem; margin: 0 0 14px; color: var(--accent); }
+    h2 { font-size: 2rem; margin: 0 0 22px; color: var(--accent); }
+    p, li { font-size: 1.18rem; line-height: 1.6; color: #dbe4f3; }
+    .subtitle { font-size: 1.35rem; color: var(--muted); max-width: 860px; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; margin-top: 18px; }
+    .box { background: var(--card); border: 1px solid #24304f; border-radius: 14px; padding: 22px; }
+    .box h3 { margin: 0 0 8px; color: var(--green); font-size: 1.15rem; }
+    .box.amber h3 { color: var(--amber); }
     .nav { position: fixed; bottom: 24px; right: 32px; display: flex; gap: 12px; align-items: center; }
     button { background: var(--card); color: var(--text); border: 1px solid #2d3b61; padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 0.95rem; }
     button:hover { border-color: var(--accent); }
@@ -28,30 +29,21 @@
 <body>
   <div class="deck">
     <section class="slide active">
-      <h1>SentinelRCA</h1>
-      <p class="subtitle">Autonomous, Strictly Read-Only Detection &amp; Root Cause Diagnosis for Live Data Platforms</p>
-      <div class="grid" style="margin-top:36px;">
-        <div class="box"><h3>Level 1 Goal</h3><p>Observe abnormal signals, investigate across systems, and diagnose <strong>What, Where, and Why</strong> with confidence &amp; evidence.</p></div>
-        <div class="box"><h3>Safety Guarantee</h3><p>100% Read-Only against every system investigated via 3-layer AST + driver guardrails.</p></div>
+      <h1>SentinelRCA — Complete Solution</h1>
+      <p class="subtitle">Final Stage (Level 1 + Level 2): Read-Only Detection, Root Cause Diagnosis &amp; Human-Gated Remediation Approval Packages</p>
+      <div class="grid" style="margin-top:32px;">
+        <div class="box"><h3>Level 1: Detection &amp; RCA</h3><p>Observe abnormal signals, investigate across telemetry, and diagnose <strong>What, Where, Why</strong> with confidence &amp; evidence.</p></div>
+        <div class="box amber"><h3>Level 2: Approval Package &amp; Gate</h3><p>Emit Risks, Impact, Validation &amp; Rollback in a SHA-256 package, then <strong>STOP at the Human Approval Gate</strong> (0 changes applied).</p></div>
       </div>
     </section>
 
     <section class="slide">
-      <h2>The Problem</h2>
-      <ul>
-        <li>Modern data platforms span microservices, Kafka, ETL workers, and analytical warehouses.</li>
-        <li>Silent failures (schema drift, partition skew, truncation bugs) breach SLAs before alerts explain <em>why</em>.</li>
-        <li>Manual triage is slow; naive AI agents risk executing destructive queries or mutations in production.</li>
-      </ul>
-    </section>
-
-    <section class="slide">
-      <h2>5-Phase Agentic Architecture</h2>
+      <h2>End-to-End Architecture (L1 + L2)</h2>
       <div class="grid">
-        <div class="box"><h3>1. Observe &amp; Detect</h3><p>Rolling z-score &amp; % delta detector flags abnormal metrics across services.</p></div>
-        <div class="box"><h3>2. Lineage &amp; Hypothesize</h3><p>Traverses upstream DAG to bound candidate root-cause services.</p></div>
-        <div class="box"><h3>3. Multi-Source Investigate</h3><p>Correlates structured logs, deploy/config diffs, and schema contracts.</p></div>
-        <div class="box"><h3>4. Verify &amp; Diagnose</h3><p>Runs AST-verified <code>SELECT</code> SQL, scores 4-factor confidence, and emits human-approved remediation.</p></div>
+        <div class="box"><h3>1. Observe &amp; Detect</h3><p>Rolling z-score &amp; % delta detector flags abnormal metrics across live streams.</p></div>
+        <div class="box"><h3>2. Read-Only Investigate</h3><p>Traverses lineage DAG, logs, deploy diffs, and AST-verified <code>SELECT</code> SQL.</p></div>
+        <div class="box"><h3>3. Diagnose &amp; Score</h3><p>Synthesizes What/Where/Why with 4-factor calibrated confidence (93–96%).</p></div>
+        <div class="box amber"><h3>4. Package &amp; Hard-Stop</h3><p>Builds SHA-256 <code>ApprovalPackage</code> and halts at <code>ApprovalGate</code>.</p></div>
       </div>
     </section>
 
@@ -59,27 +51,37 @@
       <h2>3-Layer Read-Only Enforcement</h2>
       <ul>
         <li><strong>Layer 1 — Tool Allowlist:</strong> Only 6 approved read-only tools in <code>approval_packages/read_only_policy.json</code>.</li>
-        <li><strong>Layer 2 — SQL AST Parser:</strong> <code>sqlglot</code> rejects multi-statements, DML, DDL, <code>PRAGMA</code>, and <code>ATTACH</code>.</li>
+        <li><strong>Layer 2 — SQL AST Parser:</strong> <code>sqlglot</code> blocks multi-statements, DML, DDL, <code>PRAGMA</code>, and <code>ATTACH</code>.</li>
         <li><strong>Layer 3 — DB Driver Lock:</strong> SQLite opened with <code>?mode=ro</code> and <code>PRAGMA query_only = ON</code>.</li>
-        <li><strong>Immutable Audit Trail:</strong> Every allowed read &amp; blocked mutation is logged in the final report.</li>
+        <li><strong>Immutable Audit Trail:</strong> Every allowed read &amp; blocked mutation is logged in the report.</li>
       </ul>
     </section>
 
     <section class="slide">
-      <h2>Validated Results (4 Production Scenarios)</h2>
+      <h2>Level 2: Remediation &amp; Approval Package</h2>
       <div class="grid">
-        <div class="box"><h3>Schema Drift (95% Conf.)</h3><p><code>checkout-api v2.4.1</code> renamed <code>payment_status</code> &rarr; <code>payment_state</code> (42.8% NULLs).</p></div>
-        <div class="box"><h3>Pool Exhaustion (96% Conf.)</h3><p><code>rel-2026.12.22-09</code> cut <code>DB_POOL_MAX</code> 50 &rarr; 5 (4,850ms p99, 503s).</p></div>
-        <div class="box"><h3>Partition Skew (94% Conf.)</h3><p>Merchant <code>M-9999</code> flooded partition 3 (89% traffic, 412s lag).</p></div>
-        <div class="box"><h3>Silent Truncation (93% Conf.)</h3><p><code>currency-normalizer v1.8.0</code> int-cast bug cut revenue 68% with 0 errors.</p></div>
+        <div class="box"><h3>Risks &amp; Mitigations</h3><p>Enumerates severity-tagged risks (e.g., pod resets, connection headroom) and concrete mitigations.</p></div>
+        <div class="box"><h3>Impact Assessment</h3><p>Maps affected services, tables/topics, SLA breach scope, and expected recovery time.</p></div>
+        <div class="box"><h3>Validation Approach</h3><p>Pre-apply artifact/headroom checks + post-apply smoke tests &amp; success metrics.</p></div>
+        <div class="box amber"><h3>Rollback &amp; Hard Gate</h3><p>Explicit rollback triggers, steps, RTO (&lt; 3–5 min), and <code>changes_applied = False</code>.</p></div>
       </div>
     </section>
 
     <section class="slide">
-      <h2>Verification &amp; Deliverables</h2>
+      <h2>Validated Results (4 Scenarios)</h2>
+      <div class="grid">
+        <div class="box"><h3>Schema Drift (95% Conf.)</h3><p><code>checkout-api v2.4.1</code> renamed <code>payment_status</code> &rarr; <code>payment_state</code>. Rollback/dual-key fix; RTO &lt; 3m.</p></div>
+        <div class="box"><h3>Pool Exhaustion (96% Conf.)</h3><p><code>rel-2026.12.22-09</code> cut <code>DB_POOL_MAX</code> 50 &rarr; 5. Config revert; RTO &lt; 2m.</p></div>
+        <div class="box"><h3>Partition Skew (94% Conf.)</h3><p>Merchant <code>M-9999</code> flooded partition 3 (412s lag). Key-salting fix; RTO &lt; 5m.</p></div>
+        <div class="box"><h3>Silent Truncation (93% Conf.)</h3><p><code>currency-normalizer v1.8.0</code> int-cast bug cut revenue 68%. Rollback + replay; RTO &lt; 5m.</p></div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <h2>Live Demo &amp; Verification</h2>
       <ul>
-        <li><strong>20/20 Automated Tests Passing</strong> (<code>pytest</code>: guardrail mutation blocks, detector, E2E RCA).</li>
-        <li><strong>Interactive FastAPI Web UI &amp; Rich CLI</strong> with live guardrail mutation testing.</li>
+        <li><strong>24/24 Automated Tests Passing</strong> (<code>pytest</code>: read-only guardrails, detector, E2E RCA, Level 2 approval gate).</li>
+        <li><strong>Live FastAPI Dashboard:</strong> Run L1+L2 workflow, inspect Risks/Impact/Validation/Rollback, download SHA-256 package, and test live blocks on <code>DROP TABLE</code> &amp; auto-apply.</li>
         <li><strong>Full Submission Package:</strong> Code, <code>README.md</code>, <code>DESIGN.md</code>, <code>approval_packages/</code>, <code>reasoning_traces/</code>, <code>USAGE_DECLARATION.md</code>.</li>
       </ul>
     </section>

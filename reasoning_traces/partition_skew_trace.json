@@ -1,5 +1,5 @@
 {
-  "incident_id": "INC-0D0B87D3",
+  "incident_id": "INC-705830E8",
   "scenario_name": "partition_skew",
   "engine_mode": "deterministic",
   "detected_signals": [
@@ -264,7 +264,7 @@
       },
       "observation_summary": "Detected 3 abnormal signal(s). Primary: etl-worker.ingestion_lag_sec spiked to 418.11 (baseline 8.49 +/- 1.41, z=289.9, +4823.7%)",
       "hypothesis_update": "Focus investigation on etl-worker (ingestion_lag_sec) and its upstream dependencies.",
-      "duration_ms": 0.71
+      "duration_ms": 0.65
     },
     {
       "step_number": 2,
@@ -274,7 +274,7 @@
       "action_input": {},
       "observation_summary": "Upstream lineage chain: checkout-api -> currency-normalizer -> kafka-events -> etl-worker",
       "hypothesis_update": "Check recent deployments and logs across all services in the upstream chain.",
-      "duration_ms": 0.05
+      "duration_ms": 0.04
     },
     {
       "step_number": 3,
@@ -308,30 +308,156 @@
         "sql": "SELECT partition_id, merchant_id, COUNT(*) AS order_count FROM orders GROUP BY partition_id, merchant_id ORDER BY order_count DESC LIMIT 5"
       },
       "observation_summary": "Warehouse query returned 5 summary row(s): [{'partition_id': 3, 'merchant_id': 'M-9999', 'order_count': 54}, {'partition_id': 0, 'merchant_id': 'M-1000', 'order_count': 13}, {'partition_id': 0, 'merchant_id': 'M-1004', 'order_count': 13}]",
-      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and confidence.",
-      "duration_ms": 61.84
+      "hypothesis_update": "Warehouse data confirms the causal mechanism; ready to synthesize root cause and Level 2 approval package.",
+      "duration_ms": 47.96
     },
     {
       "step_number": 6,
-      "phase": "diagnose",
-      "thought": "Synthesize What/Where/Why, score multi-factor confidence, and generate a read-only remediation proposal.",
+      "phase": "diagnose_and_stop_at_gate",
+      "thought": "Synthesize What/Where/Why, score confidence, build Level 2 remediation recommendation (risks, impact, validation, rollback), and halt at the Human Approval Gate.",
       "action": null,
       "action_input": null,
-      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.94.",
+      "observation_summary": "Diagnosis finalized (deterministic) with confidence 0.94. STOPPED at Human Approval Gate — 0 changes applied.",
       "hypothesis_update": "Severe Kafka partition hot-key skew on partition 3 caused etl-worker consumer rebalance loops and 412s ingestion lag.",
       "duration_ms": 0.07
     }
   ],
   "remediation_proposal": {
-    "proposal_id": "PROP-6F8902",
+    "proposal_id": "PROP-BAC707",
     "requires_human_approval": true,
-    "target_system": "checkout-api / kafka-events",
-    "recommended_action": "Switch Kafka partition key from merchant_id to composite (merchant_id + order_id_hash) or salt hot merchant keys.",
-    "rollback_or_fix_steps": [
-      "Approve producer partitioning update to distribute M-9999 across all partitions.",
-      "Temporarily increase max.poll.interval.ms or reduce max.poll.records on etl-worker."
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "checkout-api / kafka-events / etl-worker",
+    "recommended_action": "Salt hot merchant partition key (merchant_id + order_id_hash % N) in producer and tune etl-worker max.poll.records.",
+    "execution_steps": [
+      "Obtain Platform & Data Eng lead sign-off on this Approval Package.",
+      "Deploy producer key-salting for merchant M-9999 across all partitions.",
+      "Tune etl-worker max.poll.records=250 to prevent rebalance loops while draining partition 3 backlog."
     ],
-    "estimated_risk": "MEDIUM (requires producer config rollout)"
+    "estimated_risk": "MEDIUM",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Changing partition key relaxes strict per-merchant ordering across partitions.",
+        "mitigation": "Confirmed orders_mart deduplicates by order_id + created_at; per-merchant strict ordering is not required."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "kafka-events",
+        "etl-worker",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "topic:orders.v2 (partition 3)",
+        "orders_mart"
+      ],
+      "customer_or_sla_impact": "412s ingestion delay on M-9999 flash sale orders; partitions 0-2 unaffected.",
+      "expected_recovery_time": "10-15 minutes to drain partition 3 backlog",
+      "change_window_recommendation": "Immediate (canary on 1 producer instance first)"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify downstream warehouse-loader merge is idempotent on order_id.",
+        "Confirm consumer group etl-orders has spare CPU/memory on pods 0-2."
+      ],
+      "post_apply_smoke_tests": [
+        "Verify M-9999 messages distribute evenly (~25% per partition) across partitions 0-3.",
+        "Confirm zero consumer group rebalance events for 5 consecutive minutes."
+      ],
+      "success_metrics": [
+        "etl-worker.ingestion_lag_sec drops below 20s across all partitions."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "Duplicate key errors or consumer deserialization failures appear."
+      ],
+      "rollback_steps": [
+        "Revert producer partitioner to merchant_id and scale up partition 3 dedicated consumer."
+      ],
+      "estimated_rollback_rto": "< 5 minutes",
+      "data_consistency_notes": "At-least-once delivery preserved; order_id primary key prevents duplicates."
+    }
+  },
+  "approval_package": {
+    "package_id": "PKG-978FAF4A",
+    "incident_id": "INC-705830E8",
+    "scenario_name": "partition_skew",
+    "approval_status": "PENDING_HUMAN_APPROVAL",
+    "changes_applied": false,
+    "human_approver": null,
+    "approved_at": null,
+    "diagnosis_summary": {
+      "what_went_wrong": "Severe Kafka partition hot-key skew on partition 3 caused etl-worker consumer rebalance loops and 412s ingestion lag.",
+      "where": "kafka-events (topic orders.v2, partition 3) -> etl-worker (pod-3)",
+      "why": "Flash sale campaign for merchant M-9999 (rel-2026.12.22-12) routed 89% of topic traffic to partition 3 using merchant_id as the partition key, exceeding max.poll.interval.ms (300s) on pod-3.",
+      "root_cause_category": "PARTITION_HOT_KEY_SKEW",
+      "overall_confidence": 0.94
+    },
+    "remediation_proposal": {
+      "proposal_id": "PROP-BAC707",
+      "requires_human_approval": true,
+      "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+      "changes_applied": false,
+      "target_system": "checkout-api / kafka-events / etl-worker",
+      "recommended_action": "Salt hot merchant partition key (merchant_id + order_id_hash % N) in producer and tune etl-worker max.poll.records.",
+      "execution_steps": [
+        "Obtain Platform & Data Eng lead sign-off on this Approval Package.",
+        "Deploy producer key-salting for merchant M-9999 across all partitions.",
+        "Tune etl-worker max.poll.records=250 to prevent rebalance loops while draining partition 3 backlog."
+      ],
+      "estimated_risk": "MEDIUM",
+      "risks": [
+        {
+          "risk_id": "RISK-01",
+          "severity": "MEDIUM",
+          "description": "Changing partition key relaxes strict per-merchant ordering across partitions.",
+          "mitigation": "Confirmed orders_mart deduplicates by order_id + created_at; per-merchant strict ordering is not required."
+        }
+      ],
+      "impact": {
+        "affected_services": [
+          "kafka-events",
+          "etl-worker",
+          "orders_mart"
+        ],
+        "affected_tables_or_topics": [
+          "topic:orders.v2 (partition 3)",
+          "orders_mart"
+        ],
+        "customer_or_sla_impact": "412s ingestion delay on M-9999 flash sale orders; partitions 0-2 unaffected.",
+        "expected_recovery_time": "10-15 minutes to drain partition 3 backlog",
+        "change_window_recommendation": "Immediate (canary on 1 producer instance first)"
+      },
+      "validation_approach": {
+        "pre_apply_checks": [
+          "Verify downstream warehouse-loader merge is idempotent on order_id.",
+          "Confirm consumer group etl-orders has spare CPU/memory on pods 0-2."
+        ],
+        "post_apply_smoke_tests": [
+          "Verify M-9999 messages distribute evenly (~25% per partition) across partitions 0-3.",
+          "Confirm zero consumer group rebalance events for 5 consecutive minutes."
+        ],
+        "success_metrics": [
+          "etl-worker.ingestion_lag_sec drops below 20s across all partitions."
+        ]
+      },
+      "rollback_considerations": {
+        "rollback_triggers": [
+          "Duplicate key errors or consumer deserialization failures appear."
+        ],
+        "rollback_steps": [
+          "Revert producer partitioner to merchant_id and scale up partition 3 dedicated consumer."
+        ],
+        "estimated_rollback_rto": "< 5 minutes",
+        "data_consistency_notes": "At-least-once delivery preserved; order_id primary key prevents duplicates."
+      }
+    },
+    "read_only_verified": true,
+    "package_sha256": "88295983cb17fd2c6074c4c16ba97b502979b9995bf2a81fa4bdf2e439d5affb",
+    "created_at": "2026-12-26T05:55:42.437942+00:00"
   },
   "read_only_audit_summary": {
     "strict_read_only": true,
@@ -340,7 +466,7 @@
     "blocked_mutation_attempts": 0,
     "audit_entries": [
       {
-        "timestamp": "2026-12-22T06:10:46.361568+00:00",
+        "timestamp": "2026-12-26T05:55:42.388952+00:00",
         "tool_name": "read_metrics",
         "parameters": {
           "service": null,
@@ -352,7 +478,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:46.362303+00:00",
+        "timestamp": "2026-12-26T05:55:42.389628+00:00",
         "tool_name": "get_lineage",
         "parameters": {},
         "allowed": true,
@@ -360,7 +486,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:46.362351+00:00",
+        "timestamp": "2026-12-26T05:55:42.389667+00:00",
         "tool_name": "query_logs",
         "parameters": {
           "service": null,
@@ -371,7 +497,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:46.362381+00:00",
+        "timestamp": "2026-12-26T05:55:42.389695+00:00",
         "tool_name": "get_recent_deploys",
         "parameters": {
           "service": null
@@ -381,7 +507,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:46.362408+00:00",
+        "timestamp": "2026-12-26T05:55:42.389720+00:00",
         "tool_name": "inspect_schema",
         "parameters": {
           "table_name": "orders"
@@ -391,7 +517,7 @@
         "reason": "Approved read-only tool invocation."
       },
       {
-        "timestamp": "2026-12-22T06:10:46.422775+00:00",
+        "timestamp": "2026-12-26T05:55:42.436197+00:00",
         "tool_name": "query_warehouse_sql",
         "parameters": {
           "sql": "SELECT partition_id, merchant_id, COUNT(*) AS order_count FROM orders GROUP BY partition_id, merchant_id ORDER BY order_count DESC LIMIT 5"
@@ -402,5 +528,5 @@
       }
     ]
   },
-  "generated_at": "2026-12-22T06:10:46.424491+00:00"
+  "generated_at": "2026-12-26T05:55:42.437837+00:00"
 }

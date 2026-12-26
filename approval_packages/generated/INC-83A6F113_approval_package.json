@@ -1,0 +1,77 @@
+{
+  "package_id": "PKG-A1E0D0A1",
+  "incident_id": "INC-83A6F113",
+  "scenario_name": "silent_truncation",
+  "approval_status": "PENDING_HUMAN_APPROVAL",
+  "changes_applied": false,
+  "human_approver": null,
+  "approved_at": null,
+  "diagnosis_summary": {
+    "what_went_wrong": "Silent data quality regression: recorded revenue_per_min_usd dropped 68% ($42k -> $13.4k) with zero HTTP or pipeline exceptions.",
+    "where": "currency-normalizer (v1.8.0, deploy rel-2026.12.22-14) -> orders_mart.amount_usd",
+    "why": "Deploy rel-2026.12.22-14 replaced round(amount_usd, 2) with integer truncation int(amount_cents / 100) and introduced a 0.32x scaling/truncation defect, silently corrupting amount_usd without raising runtime errors.",
+    "root_cause_category": "SILENT_DATA_CORRUPTION",
+    "overall_confidence": 0.93
+  },
+  "remediation_proposal": {
+    "proposal_id": "PROP-0B3459",
+    "requires_human_approval": true,
+    "approval_gate_status": "STOPPED_AT_HUMAN_APPROVAL_GATE",
+    "changes_applied": false,
+    "target_system": "currency-normalizer / orders_mart",
+    "recommended_action": "Roll back currency-normalizer to v1.7.x and replay OrderEvents from the 10:43 UTC window to restore accurate amount_usd values.",
+    "execution_steps": [
+      "Obtain Payments & Analytics lead sign-off on this Approval Package.",
+      "Roll back currency-normalizer deploy rel-2026.12.22-14 to v1.7.x.",
+      "Replay raw OrderEvents from checkout-api / Kafka for orders after 10:43 UTC into staging, verify totals, then merge."
+    ],
+    "estimated_risk": "LOW",
+    "risks": [
+      {
+        "risk_id": "RISK-01",
+        "severity": "MEDIUM",
+        "description": "Financial dashboards will reflect corrected +68% revenue jump once replay completes.",
+        "mitigation": "Annotate BI dashboards with incident window and notify finance stakeholders prior to backfill."
+      }
+    ],
+    "impact": {
+      "affected_services": [
+        "currency-normalizer",
+        "warehouse-loader",
+        "orders_mart"
+      ],
+      "affected_tables_or_topics": [
+        "orders_mart.amount_usd"
+      ],
+      "customer_or_sla_impact": "Zero checkout failures, but financial reporting understates revenue by ~68% since 10:43 UTC.",
+      "expected_recovery_time": "15-20 minutes (rollback + idempotent replay)",
+      "change_window_recommendation": "Immediate rollback; schedule backfill verification with Analytics"
+    },
+    "validation_approach": {
+      "pre_apply_checks": [
+        "Verify currency-normalizer:v1.7.x unit tests pass for decimal cent conversion.",
+        "Confirm raw un-truncated amounts exist in upstream checkout-api event log."
+      ],
+      "post_apply_smoke_tests": [
+        "Compare replayed order amounts against checkout-api source-of-truth for 50 sample orders.",
+        "Run read-only SQL check confirming post_fix AVG(amount_usd) returns to ~$54 baseline."
+      ],
+      "success_metrics": [
+        "orders_mart.revenue_per_min_usd returns to $40k-$44k/min baseline."
+      ]
+    },
+    "rollback_considerations": {
+      "rollback_triggers": [
+        "currency-normalizer v1.7.x exhibits elevated CPU or serialization errors."
+      ],
+      "rollback_steps": [
+        "Pause warehouse-loader writes for orders_mart until patched v1.8.1 is verified."
+      ],
+      "estimated_rollback_rto": "< 5 minutes",
+      "data_consistency_notes": "Backfill must run into a staging table and reconcile sum(amount_usd) before swapping."
+    }
+  },
+  "read_only_verified": true,
+  "package_sha256": "e51fcce4610ce52eab62669bfec7e2bc982c4514544bb797edd7fcf7b0352f6f",
+  "created_at": "2026-12-26T05:55:43.114294+00:00"
+}
